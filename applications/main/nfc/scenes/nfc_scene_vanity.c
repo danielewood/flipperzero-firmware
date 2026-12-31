@@ -5,8 +5,6 @@
 #include <nfc/protocols/iso15693_3/iso15693_3_poller.h>
 #include <string.h>
 
-#define NFC_VANITY_SUFFIX_SIZE (ISO15693_3_UID_SIZE - 2)
-
 static NfcCommand nfc_scene_vanity_callback(NfcGenericEvent event, void* context) {
     furi_assert(event.protocol == NfcProtocolIso15693_3);
     NfcApp* instance = context;
@@ -47,7 +45,7 @@ static void nfc_scene_vanity_format(
     const Iso15693_3Data* tag,
     uint8_t uid[ISO15693_3_UID_SIZE]) {
     uint8_t proposed[ISO15693_3_UID_SIZE];
-    const NfcVVanityStatus status = nfc_v_vanity_preview(tag, uid + 2, proposed);
+    const NfcVVanityStatus status = nfc_v_vanity_preview(tag, uid + 1, proposed);
     furi_string_set(text, "Now ");
     nfc_scene_vanity_append_uid(text, tag->uid);
     switch(status) {
@@ -84,26 +82,26 @@ static void nfc_scene_vanity_show(NfcApp* instance, NfcView view) {
 
 static void nfc_scene_vanity_edit(NfcApp* instance) {
     widget_reset(instance->widget);
-    byte_input_set_header_text(instance->byte_input, "Preview UID suffix (hex)");
+    byte_input_set_header_text(instance->byte_input, "Preview UID E0 +");
     byte_input_set_result_callback(
         instance->byte_input,
         nfc_protocol_support_common_byte_input_done_callback,
         NULL,
         instance,
-        instance->byte_input_store + 2,
+        instance->byte_input_store + 1,
         NFC_VANITY_SUFFIX_SIZE);
     nfc_scene_vanity_show(instance, NfcViewByteInput);
 }
 
 static void nfc_scene_vanity_scan(NfcApp* instance) {
     // Invalidate the last candidate while retaining the suffix for a second scan.
-    memset(instance->byte_input_store, 0, 2);
+    instance->byte_input_store[0] = 0;
     widget_reset(instance->widget);
     popup_reset(instance->popup);
     popup_set_header(instance->popup, "Read-only UID check", 64, 8, AlignCenter, AlignTop);
     popup_set_text(
         instance->popup,
-        "Hold one NFC-V tag still.\nTag supplies first 2 bytes.",
+        "Hold one NFC-V tag still.\nOnly E0 stays fixed.",
         64,
         27,
         AlignCenter,

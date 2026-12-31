@@ -22,8 +22,10 @@ Iso15693_3Data* nfc_v_template_alloc(void) {
     return data;
 }
 
-NfcVVanityStatus
-    nfc_v_vanity_preview(const Iso15693_3Data* tag, const uint8_t suffix[6], uint8_t proposed[8]) {
+NfcVVanityStatus nfc_v_vanity_preview(
+    const Iso15693_3Data* tag,
+    const uint8_t suffix[NFC_VANITY_SUFFIX_SIZE],
+    uint8_t proposed[ISO15693_3_UID_SIZE]) {
     memset(proposed, 0, ISO15693_3_UID_SIZE);
     if(!tag || !suffix || tag->uid[0] != 0xE0 ||
        !(tag->system_info.flags & ISO15693_3_SYSINFO_FLAG_MEMORY)) {
@@ -45,8 +47,8 @@ NfcVVanityStatus
     for(size_t i = 0; i < 256; ++i) {
         if(bytes[i] != 0) return NfcVVanityNotBlank;
     }
-    memcpy(proposed, tag->uid, 2);
-    memcpy(proposed + 2, suffix, ISO15693_3_UID_SIZE - 2);
+    proposed[0] = 0xE0;
+    memcpy(proposed + 1, suffix, NFC_VANITY_SUFFIX_SIZE);
     return memcmp(tag->uid, proposed, ISO15693_3_UID_SIZE) == 0 ? NfcVVanityMatches :
                                                                   NfcVVanityReady;
 }
