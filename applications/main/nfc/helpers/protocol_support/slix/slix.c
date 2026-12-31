@@ -109,7 +109,9 @@ static void nfc_scene_emulate_on_enter_slix(NfcApp* instance) {
 
 static void nfc_scene_menu_on_enter_slix(NfcApp* instance) {
     const SlixData* source = nfc_device_get_data(instance->nfc_device, NfcProtocolSlix);
-    if(!slix_writer_is_supported(source)) {
+    if(slix_writer_is_supported(source)) {
+        submenu_change_item_label(instance->submenu, SubmenuIndexCommonWrite, "Write user data");
+    } else {
         submenu_remove_item(instance->submenu, SubmenuIndexCommonWrite);
     }
 }

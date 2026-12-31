@@ -36,6 +36,7 @@ enum Fault {
     SecondBlockLocked,
     UnchangedLocked,
     SameImage,
+    UidOnlyDifference,
     SwapAfterConfirm,
     DifferentAfterConfirm,
     NewLockAfterConfirm,
@@ -315,12 +316,16 @@ static void test_transfer(
     if(f == FirstBlockLocked) t.locks[12] = 1;
     if(f == SecondBlockLocked) t.locks[27] = 1;
     if(f == UnchangedLocked) t.locks[2] = 1;
-    if(f == SameImage) memcpy(t.memory, desired, 112);
+    if(f == SameImage || f == UidOnlyDifference) memcpy(t.memory, desired, sizeof(desired));
     if(f == FullImage) memset(t.memory, 0xFF, 112);
     if(f == SingleBlock) memcpy(t.memory + 108, desired + 108, 4);
     Iso15693_3Data* image = iso15693_3_alloc();
     memcpy(image->uid, uid, 8);
-    image->uid[7]++; /* Different source UID */
+    /* A source UID is never a desired value, even when every user block differs. */
+    if(f != SameImage) {
+        const uint8_t suffix[] = {0xDE, 0xAD, 0xBE, 0xEF};
+        memcpy(image->uid + 4, suffix, sizeof(suffix));
+    }
     image->system_info = (Iso15693_3SystemInfo){.flags = 4, .block_count = 28, .block_size = 4};
     image->read_state = f == LegacySource ? Iso15693_3ReadLegacy : Iso15693_3ReadComplete;
     simple_array_init(image->block_data, 112);
@@ -333,6 +338,14 @@ static void test_transfer(
     SlixWriteStatus status = run_stage(w, &t, &p);
     assert(!t.writes);
     assert(p.legacy == (f == LegacySource));
+    if(f == UidOnlyDifference) {
+        assert(status == SlixWriteIdentical && !p.total && !p.verified);
+        assert(!memcmp(p.uid, uid, sizeof(uid)));
+        assert(memcmp(image->uid, p.uid, sizeof(uid)) != 0);
+        // A stray confirm after a no-op cannot arm another operation.
+        slix_writer_confirm(w);
+        assert(run_stage(w, &t, &p) == SlixWriteIdentical && !t.writes);
+    }
     if(status == SlixWritePreview && f != CancelBeforeWriting) {
         assert(!memcmp(p.uid, uid, 8));
         unsigned changes = f == SingleBlock ? 1 : (f == FullImage ? 28 : 2);
@@ -363,6 +376,8 @@ static void test_transfer(
     else
         assert(!p.tag_error);
     if(status == SlixWriteSuccess) {
+        assert(!memcmp(p.uid, uid, sizeof(uid)));
+        assert(!memcmp(t.uid, uid, sizeof(uid)));
         assert(!memcmp(t.memory, desired, 112));
         assert(t.verified == writes && t.final_reads == 28 && t.reads == 56 + writes + 28);
     }
@@ -388,6 +403,7 @@ int main(void) {
     RUN(LegacySource, Success, 2, 2, 255);
     RUN(Repeated, Success, 2, 2, 255);
     RUN(SameImage, Identical, 0, 0, -1);
+    RUN(UidOnlyDifference, Identical, 0, 0, -1);
     RUN(FirstBlockLocked, Locked, 0, 0, 12);
     RUN(SecondBlockLocked, Locked, 0, 0, 27);
     RUN(UnchangedLocked, Success, 2, 2, 255);

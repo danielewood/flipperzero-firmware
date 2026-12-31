@@ -47,8 +47,9 @@ static void nfc_slix_write_busy(NfcApp* instance, const char* title) {
     popup_set_header(popup, title, 64, 8, AlignCenter, AlignTop);
     popup_set_text(
         popup,
-        instance->slix_write->confirmed ? "Hold the tag still.\nBack to stop." :
-                                          "Hold one spare SLIX tag\nto the back of Flipper.",
+        instance->slix_write->confirmed ?
+            "Hold the tag still.\nBack to stop." :
+            "Hold one spare SLIX tag\nto the back of Flipper.\nUID stays the same.",
         64,
         27,
         AlignCenter,
@@ -86,7 +87,7 @@ static void
         widget, GuiButtonTypeLeft, preview ? "Cancel" : "Back", nfc_slix_write_button, instance);
     if(preview) {
         widget_add_button_element(
-            widget, GuiButtonTypeRight, "Write", nfc_slix_write_button, instance);
+            widget, GuiButtonTypeRight, "Write data", nfc_slix_write_button, instance);
     } else if(retry) {
         widget_add_button_element(
             widget, GuiButtonTypeCenter, "Retry", nfc_slix_write_button, instance);
@@ -101,10 +102,9 @@ static void nfc_slix_write_preview(NfcApp* instance) {
     for(size_t i = 0; i < sizeof(progress->uid); ++i) {
         furi_string_cat_printf(text, "%02X", progress->uid[i]);
     }
+    furi_string_cat(text, "\nUID stays the same.");
     furi_string_cat(
-        text,
-        progress->legacy ? "\nNo read history. Data\nmay be incomplete!" :
-                           "\nReplace user data only.\nUID stays the same.");
+        text, progress->legacy ? "\nOld file may be partial!" : "\nReplace user data only.");
     nfc_text_store_set(
         instance, "Write %u block%s?", progress->total, progress->total == 1 ? "" : "s");
     nfc_slix_write_show(instance, instance->text_store, furi_string_get_cstr(text), false);

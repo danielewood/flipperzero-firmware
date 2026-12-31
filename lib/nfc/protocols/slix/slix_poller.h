@@ -51,7 +51,9 @@ SlixWriter* slix_writer_alloc(const SlixData* source);
 /** Free a transfer after stopping its poller. Retry requires a new transfer. */
 void slix_writer_free(SlixWriter* writer);
 
-/** Accept the current preview after explicit confirmation with the poller stopped.
+/** Authorize only the previewed user blocks with the poller stopped.
+ * A UID is an address here. Physical UID changes require an independent operation
+ * and must never consume this confirmation, including on a retry.
  * Start a new SLIX poller with the same writer to revalidate before writing.
  * Calls outside SlixWritePreview have no effect.
  */

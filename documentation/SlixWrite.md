@@ -6,12 +6,20 @@ Only use an expendable destination whose contents you can replace. Writes are in
 
 ## Using the app
 
-1. Read a source and open **More → Write**, or open **Saved → [file] → Write**. A known partial read or unsupported profile has no Write action. For a trusted older file without read history, the confirmation screen warns that the source could be incomplete. Prefer a new capture.
+1. Read a source and open **More → Write user data**, or open **Saved → [file] → Write user data**. A known partial read or unsupported profile hides this action. For a trusted older file without read history, the confirmation screen warns that the source could be incomplete. Prefer a new capture.
 2. Remove the source and present just one destination. Wait for its UID and changed-block count. **Cancel** leaves the tag untouched. An exact match reports **Already matches**.
-3. Check the UID and count. Choose **Write** and keep the tag in place through rechecking, programming and verification. A change to the UID, data or permissions invalidates the preview.
+3. Check the destination UID and count. Choose **Write data** and keep the tag in place through rechecking, programming and verification. A change to the UID, data or permissions invalidates the preview.
 4. Back stops after any in-flight exchange. On a failure, note the block, verified count and any tag error. **Retry** starts a new scan and requires a new confirmation for remaining changes. A verified count alone cannot establish that the full image matches.
 
 The profile excludes SLIX-S, SLIX-L, SLIX2 and other geometries. Identify unfamiliar tags read-only. A listing for 256 bytes alone cannot establish chip type, memory layout or support. Never truncate or pad an image to fit.
+
+## UID safety
+
+**Write user data** addresses the destination by its current UID. Only the 28 user blocks can be programmed. If two images differ only in UID, the result is **Already matches** with zero writes. Neither a retry nor a successful transfer can start a UID operation.
+
+**Edit saved UID** changes an ISO 15693 file on the SD card. **NFC-V check vanity** only reads the tag. Neither operation can program a physical UID.
+
+Physical UID programming is unavailable. Any future implementation must have its own explicit menu action, a separate operation and a fresh confirmation showing both current and requested UIDs. Never add a UID option to **Write user data**, infer a UID change from a saved file, reuse a data-write confirmation or chain these operations. Cancel, Back, retry and tag replacement must discard any pending UID authorization.
 
 ## Custom NFC-V identifiers and 256-byte tags
 
