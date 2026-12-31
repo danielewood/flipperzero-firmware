@@ -13,6 +13,17 @@ Only use an expendable destination whose contents you can replace. Writes are in
 
 The profile excludes SLIX-S, SLIX-L, SLIX2 and other geometries. Identify unfamiliar tags read-only. A listing for 256 bytes alone cannot establish chip type, memory layout or support. Never truncate or pad an image to fit.
 
+## Custom NFC-V identifiers and 256-byte tags
+
+The two tools in **NFC → Add Manually** work independently of the SLIX writer.
+
+- **NFC-V 256 B (virtual)** creates a fresh blank ISO 15693 image with 64 four-byte blocks. Enter seven bytes after the required `E0` prefix, choose a name, then select the file under Saved to emulate it. Each file has its own UID. The [sample](../applications/debug/unit_tests/host/slix/Vanity256.nfc) is a test fixture. The editor starts cleared.
+- **NFC-V check vanity** accepts a six-byte hex suffix for one tag at a time. Present a blank 64 × 4 tag. A complete data read and 64 zero lock bytes are required. Compare the current and proposed UIDs. Retry rescans, Edit changes the suffix, and Virtual opens a new emulation image with the proposed UID. The virtual editor allows changing the manufacturer byte too.
+
+An ISO 15693 UID is eight bytes. In display order, the first byte is `E0` and the second identifies the manufacturer. For example, the suffix `DE AD BE EF CA FE` with the prefix `E0 07` gives `E0 07 DE AD BE EF CA FE`. Some readers infer the product family from further bits. An arbitrary suffix can change that classification.
+
+**Both tools leave physical UIDs untouched.** A lock map describes user blocks only. A writable UID is a vendor extension, and a standard [NXP SLIX](https://www.nxp.com/docs/en/data-sheet/SL2S2002_SL2S2102.pdf#page=12) has a factory-set UID. The [Proxmark3 compatibility notes](https://github.com/RfidResearchGroup/proxmark3/blob/86468b9f136df5e501775a64c4fe9350a60c324c/doc/magic_cards_notes.md#iso15693-magic) record a 64-block Gen2 sample and warn that capacity cannot establish generation. Before adding a physical profile, confirm the exact hardware and command family, check how it acknowledges programming, and verify UID persistence after a field reset. Use an isolated expendable sample and check that user data, lock status and metadata remain unchanged.
+
 ## Transfer and failure handling
 
 - [Read tracking](../lib/nfc/protocols/iso15693_3/iso15693_3_poller_i.c) records data and status success separately, before optional-command failures are filtered. Zero bytes can represent a valid blank image. The [file format](file_formats/NfcFileFormats.md#iso15693-3-and-slix-user-memory) keeps the distinction across saves.

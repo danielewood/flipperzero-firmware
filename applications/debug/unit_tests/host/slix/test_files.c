@@ -1,4 +1,5 @@
 #include <nfc/protocols/slix/slix_poller.h>
+#include "nfc_v_template.h"
 #include <flipper_format/flipper_format_i.h>
 #include <toolbox/stream/stream.h>
 static unsigned tests;
@@ -73,9 +74,89 @@ static void sized(SlixData* src, unsigned n, bool legacy, unsigned count, bool e
     }
     flipper_format_free(ff);
 }
+static void test_vanity_preview(void) {
+    Iso15693_3Data* tag = nfc_v_template_alloc();
+    const uint8_t suffix[] = {0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE};
+    tag->uid[1] = 7;
+    memcpy(tag->uid + 2, suffix, 6);
+    uint8_t proposed[8];
+    assert(nfc_v_vanity_preview(tag, suffix, proposed) == NfcVVanityIncomplete);
+    tag->read_state = Iso15693_3ReadComplete;
+    assert(nfc_v_vanity_preview(tag, suffix, proposed) == NfcVVanityIncomplete);
+    tag->security_complete = true;
+    assert(nfc_v_vanity_preview(tag, suffix, proposed) == NfcVVanityMatches);
+    const uint8_t before[] = {0xE0, 0x04, 0x01, 0x10, 0x11, 0x22, 0x33, 0x44};
+    const uint8_t expected[] = {0xE0, 0x04, 0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE};
+    memcpy(tag->uid, before, 8);
+    assert(nfc_v_vanity_preview(tag, suffix, proposed) == NfcVVanityReady);
+    assert(!memcmp(proposed, expected, 8) && !memcmp(tag->uid, before, 8));
+    const uint8_t another[] = {0, 1, 2, 3, 4, 0xFE};
+    assert(nfc_v_vanity_preview(tag, another, proposed) == NfcVVanityReady);
+    assert(!memcmp(proposed, before, 2) && !memcmp(proposed + 2, another, 6));
+    assert(!memcmp(tag->uid, before, 8));
+    tag->system_info.block_count = 28;
+    assert(nfc_v_vanity_preview(tag, suffix, proposed) == NfcVVanityWrongSize);
+    tag->system_info.block_count = 32;
+    tag->system_info.block_size = 8;
+    assert(nfc_v_vanity_preview(tag, suffix, proposed) == NfcVVanityWrongSize);
+    tag->system_info.block_count = 64;
+    tag->system_info.block_size = 4;
+    uint8_t* locks = simple_array_get_data(tag->block_security);
+    locks[63] = 1;
+    assert(nfc_v_vanity_preview(tag, suffix, proposed) == NfcVVanityLocked);
+    locks[63] = 0;
+    uint8_t* bytes = simple_array_get_data(tag->block_data);
+    bytes[255] = 0x7A;
+    assert(nfc_v_vanity_preview(tag, suffix, proposed) == NfcVVanityNotBlank);
+    assert(bytes[255] == 0x7A && !memcmp(tag->uid, before, 8));
+    iso15693_3_free(tag);
+    ok("live 64x4 vanity preview preserves prefix, rejects wrong size, locks and nonzero tail");
+}
+
+static void test_virtual_nfc_v(const char* path) {
+    FILE* f = fopen(path, "rb");
+    assert(f);
+    char text[4096] = {};
+    size_t length = fread(text, 1, sizeof(text) - 1, f);
+    assert(length > 0 && feof(f));
+    fclose(f);
+    FlipperFormat* ff = from_text(text);
+    Iso15693_3Data* image = iso15693_3_alloc();
+    assert(flipper_format_read_hex(ff, "UID", image->uid, sizeof(image->uid)));
+    assert(iso15693_3_load(image, ff, 4));
+    flipper_format_free(ff);
+    Iso15693_3Data* generated = nfc_v_template_alloc();
+    assert(generated->uid[0] == 0xE0 && !memcmp(generated->uid + 1, (uint8_t[7]){0}, 7));
+    assert(iso15693_3_set_uid(generated, image->uid, sizeof(image->uid)));
+    assert(iso15693_3_is_equal(image, generated));
+    assert(generated->system_info.block_count == 64 && generated->system_info.block_size == 4);
+    assert(simple_array_get_count(generated->block_data) == 256);
+    assert(simple_array_get_count(generated->block_security) == 64);
+    assert(!generated->security_complete && generated->read_state == Iso15693_3ReadIncomplete);
+    assert(image->read_state == Iso15693_3ReadIncomplete && !image->security_complete);
+    SlixData source = {.iso15693_3_data = generated};
+    assert(!slix_writer_is_supported(&source));
+    const uint8_t suffix[6] = {1, 2, 3, 4, 5, 6};
+    uint8_t custom[8] = {0xE0, 0x42};
+    memcpy(custom + 2, suffix, sizeof(suffix));
+    assert(iso15693_3_set_uid(generated, custom, sizeof(custom)));
+    ff = flipper_format_string_alloc();
+    assert(flipper_format_write_hex(ff, "UID", custom, sizeof(custom)));
+    assert(iso15693_3_save(generated, ff) && flipper_format_rewind(ff));
+    assert(flipper_format_read_hex(ff, "UID", image->uid, sizeof(image->uid)));
+    assert(iso15693_3_load(image, ff, 4));
+    assert(iso15693_3_is_equal(image, generated) && !memcmp(image->uid, custom, 8));
+    flipper_format_free(ff);
+    iso15693_3_free(generated);
+    iso15693_3_free(image);
+    ok("virtual NFC-V 256 byte template and custom UID round trip");
+}
+
 int main(int argc, char** argv) {
-    assert(argc == 2);
+    assert(argc == 3);
     setvbuf(stdout, NULL, _IONBF, 0);
+    test_virtual_nfc_v(argv[2]);
+    test_vanity_preview();
     FILE* f = fopen(argv[1], "rb");
     assert(f);
     char text[4096] = {0};

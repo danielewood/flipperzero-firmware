@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 LIB = HERE.parents[4] / "lib"
 ISO = LIB / "nfc/protocols/iso15693_3"
 SLIX = LIB / "nfc/protocols/slix"
+NFC_V_APP = LIB.parent / "applications/main/nfc/helpers/protocol_support/iso15693_3"
 
 
 def run(output, *args, inputs=()):
@@ -91,6 +92,9 @@ if __name__ == "__main__":
             "-Wno-format",
             "-Wno-gnu-folding-constant",
             "-Wno-c2x-extensions",
+            "-I",
+            NFC_V_APP,
+            NFC_V_APP / "nfc_v_template.c",
             LIB.parent / "furi/core/string.c",
             LIB / "toolbox/hex.c",
             LIB / "toolbox/strint.c",
@@ -99,5 +103,5 @@ if __name__ == "__main__":
             LIB / "flipper_format/flipper_format.c",
             LIB / "flipper_format/flipper_format_stream.c",
             "test_files.c",
-            inputs=["blank.nfc"],
+            inputs=["blank.nfc", "Vanity256.nfc"],
         )

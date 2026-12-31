@@ -11,14 +11,17 @@ void nfc_scene_set_uid_on_enter(void* context) {
 
     // Setup view
     ByteInput* byte_input = instance->byte_input;
-    byte_input_set_header_text(byte_input, "Enter UID in hex");
+    // ISO 15693 always starts with E0. The protocol setter enforces it too.
+    const bool nfc_v = nfc_device_get_protocol(instance->nfc_device) == NfcProtocolIso15693_3;
+    const size_t prefix_len = nfc_v ? 1 : 0;
+    byte_input_set_header_text(byte_input, nfc_v ? "Virtual UID E0 +" : "Enter UID in hex");
     byte_input_set_result_callback(
         byte_input,
         nfc_protocol_support_common_byte_input_done_callback,
         NULL,
         instance,
-        instance->byte_input_store,
-        uid_len);
+        instance->byte_input_store + prefix_len,
+        uid_len - prefix_len);
 
     view_dispatcher_switch_to_view(instance->view_dispatcher, NfcViewByteInput);
 }
