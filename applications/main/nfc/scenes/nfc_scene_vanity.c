@@ -82,11 +82,13 @@ static void nfc_scene_vanity_show(NfcApp* instance, NfcView view) {
 
 static void nfc_scene_vanity_edit(NfcApp* instance) {
     widget_reset(instance->widget);
-    byte_input_set_header_text(instance->byte_input, "Preview UID E0 +");
+    instance->byte_input_store[0] = 0xE0;
+    nfc_protocol_support_nfc_v_uid_changed(instance);
+    byte_input_set_header_text(instance->byte_input, instance->text_store);
     byte_input_set_result_callback(
         instance->byte_input,
         nfc_protocol_support_common_byte_input_done_callback,
-        NULL,
+        nfc_protocol_support_nfc_v_uid_changed,
         instance,
         instance->byte_input_store + 1,
         NFC_VANITY_SUFFIX_SIZE);

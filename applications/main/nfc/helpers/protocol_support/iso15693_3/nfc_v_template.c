@@ -1,6 +1,14 @@
 #include "nfc_v_template.h"
 
+#include <nfc/protocols/slix/slix.h>
 #include <string.h>
+
+bool nfc_v_uid_has_slix_prefix(const uint8_t uid[ISO15693_3_UID_SIZE]) {
+    Iso15693_3Data iso = {};
+    memcpy(iso.uid, uid, sizeof(iso.uid));
+    const SlixData candidate = {.iso15693_3_data = &iso};
+    return uid[0] == 0xE0 && slix_get_type(&candidate) == SlixTypeSlix;
+}
 
 Iso15693_3Data* nfc_v_template_alloc(void) {
     Iso15693_3Data* data = iso15693_3_alloc();

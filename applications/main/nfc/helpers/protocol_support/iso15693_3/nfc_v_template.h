@@ -7,6 +7,9 @@
 /** Allocate a synthetic NFC-V image for the manual editor. Free with iso15693_3_free. */
 Iso15693_3Data* nfc_v_template_alloc(void);
 
+/** Check only the UID pattern used by the base SLIX detector. Does not check geometry. */
+bool nfc_v_uid_has_slix_prefix(const uint8_t uid[ISO15693_3_UID_SIZE]);
+
 typedef enum {
     NfcVVanityReady,
     NfcVVanityWrongSize,

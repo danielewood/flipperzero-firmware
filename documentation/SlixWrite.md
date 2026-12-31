@@ -24,6 +24,8 @@ Both editors keep only the ISO 15693 prefix `E0` fixed. For example, enter `42 D
 
 The [NXP UID layout](https://www.nxp.com/docs/en/data-sheet/SL2S2002_SL2S2102.pdf#page=12) assigns the second byte `04` to NXP. In `E0 04 01 …`, the third byte `01` and product bits in the fourth byte help [Flipper classify the tag](../lib/nfc/protocols/slix/slix.c). Choosing other values can change reader identification. A generic virtual image still has 64 four-byte blocks, regardless of the UID.
 
+The live **SLIX prefix** indicator uses Flipper's base SLIX detector. The first three bytes must be `E0 04 01` and the fourth must satisfy `(byte & 0x18) == 0x10`. Written in binary that byte is `xxx10xxx`. Six bits in it and all 32 bits of the final four bytes are free. For a simple example, `E0 04 01 10 BE EF CA FE` passes this prefix check. The indicator leaves all seven input bytes editable. It makes no claim about the chip, available commands or user memory size.
+
 **Both tools leave physical UIDs untouched.** A lock map describes user blocks only. A writable UID is a vendor extension, and a standard [NXP SLIX](https://www.nxp.com/docs/en/data-sheet/SL2S2002_SL2S2102.pdf#page=12) has a factory-set UID. The [Proxmark3 compatibility notes](https://github.com/RfidResearchGroup/proxmark3/blob/86468b9f136df5e501775a64c4fe9350a60c324c/doc/magic_cards_notes.md#iso15693-magic) record a 64-block Gen2 sample and warn that capacity cannot establish generation. Before adding a physical profile, confirm the exact hardware and command family, check how it acknowledges programming, and verify UID persistence after a field reset. Use an isolated expendable sample and check that user data, lock status and metadata remain unchanged.
 
 ## Transfer and failure handling

@@ -74,6 +74,29 @@ static void sized(SlixData* src, unsigned n, bool legacy, unsigned count, bool e
     }
     flipper_format_free(ff);
 }
+static void test_slix_uid_prefix(void) {
+    uint8_t candidate[] = {0xE0, 0x04, 0x01, 0x10, 0x11, 0x22, 0x33, 0x44};
+    unsigned matched = 0;
+    for(unsigned i = 0; i < 256; ++i) {
+        candidate[3] = i;
+        const bool slix = nfc_v_uid_has_slix_prefix(candidate);
+        assert(slix == ((i & 0x18) == 0x10));
+        matched += slix;
+    }
+    assert(matched == 64);
+    candidate[3] = 0x10;
+    for(size_t i = 0; i < 3; ++i) {
+        candidate[i] ^= 1;
+        assert(!nfc_v_uid_has_slix_prefix(candidate));
+        candidate[i] ^= 1;
+    }
+    for(size_t i = 4; i < 8; ++i) {
+        candidate[i] ^= 0xFF;
+        assert(nfc_v_uid_has_slix_prefix(candidate));
+    }
+    ok("base SLIX UID indicator agrees with all 256 fourth-byte values");
+}
+
 static void test_vanity_preview(void) {
     Iso15693_3Data* tag = nfc_v_template_alloc();
     const uint8_t suffix[] = {0x42, 0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE};
@@ -159,6 +182,7 @@ int main(int argc, char** argv) {
     assert(argc == 3);
     setvbuf(stdout, NULL, _IONBF, 0);
     test_virtual_nfc_v(argv[2]);
+    test_slix_uid_prefix();
     test_vanity_preview();
     FILE* f = fopen(argv[1], "rb");
     assert(f);

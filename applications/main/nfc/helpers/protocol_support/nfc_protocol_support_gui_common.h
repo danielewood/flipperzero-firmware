@@ -57,6 +57,9 @@ void nfc_protocol_support_common_widget_callback(
  */
 void nfc_protocol_support_common_byte_input_done_callback(void* context);
 
+/** Refresh the NFC-V prefix hint in the UID editor's shared text buffer. */
+void nfc_protocol_support_nfc_v_uid_changed(void* context);
+
 /**
  * @brief Common text input callback.
  *
