@@ -1,9 +1,13 @@
 #include "../nfc_app_i.h"
+#include "../helpers/protocol_support/iso15693_3/nfc_v_template.h"
+#include "../helpers/protocol_support/nfc_protocol_support_gui_common.h"
 #include "../helpers/protocol_support/iso15693_3/nfc_v_uid.h"
 
 typedef enum {
     UidPanelScanning,
     UidPanelEvidence,
+    UidPanelDetails,
+    UidPanelSelect,
     UidPanelConfirm,
     UidPanelWorking,
     UidPanelResult,
@@ -13,6 +17,10 @@ typedef struct NfcUidScene {
     NfcVUidJob* job; // Always NULL for Extra Actions -> Identify NFC-V tag.
     UidPanel panel;
     NfcVUidHint hint;
+    NfcVUidHint selected;
+    NfcVTrace* trace;
+    bool slix;
+    uint8_t target[ISO15693_3_UID_SIZE];
     uint16_t blocks;
     uint8_t width;
     bool held;
@@ -37,6 +45,10 @@ static NfcCommand nfc_uid_read(NfcGenericEvent event, void* context) {
         scene->hint = nfc_v_uid_hint(live);
         scene->blocks = live->system_info.block_count;
         scene->width = live->system_info.block_size;
+        memcpy(scene->target, live->uid, sizeof(scene->target));
+        scene->slix = nfc_v_uid_has_slix_prefix(live->uid);
+        nfc_v_trace_detection(
+            scene->trace, scene->blocks, scene->width, nfc_v_uid_evidence(scene->hint));
     }
     if(scene->job) nfc_v_uid_process(scene->job, event.instance, live);
     view_dispatcher_send_custom_event(app->view_dispatcher, NfcCustomEventUidRead);
@@ -67,9 +79,11 @@ static void nfc_uid_stop(NfcApp* app) {
 static void nfc_uid_button(GuiButtonType button, InputType type, void* context) {
     NfcApp* app = context;
     NfcUidScene* scene = app->uid_scene;
-    if(button == GuiButtonTypeRight && type == InputTypeShort &&
-       scene->panel == UidPanelEvidence) {
-        view_dispatcher_send_custom_event(app->view_dispatcher, NfcCustomEventUidKnown);
+    if(button == GuiButtonTypeRight && type == InputTypeShort) {
+        if(scene->panel == UidPanelEvidence)
+            view_dispatcher_send_custom_event(app->view_dispatcher, NfcCustomEventUidDetails);
+        if(scene->panel == UidPanelDetails)
+            view_dispatcher_send_custom_event(app->view_dispatcher, NfcCustomEventUidSelect);
     } else if(button == GuiButtonTypeCenter && scene->panel == UidPanelConfirm) {
         // A long press begun on a prior screen cannot authorize this screen.
         if(type == InputTypeLong && scene->held) {
@@ -94,55 +108,105 @@ static void nfc_uid_view(NfcApp* app, UidPanel panel, const char* title, const c
             app->widget, GuiButtonTypeCenter, "Hold OK to write", nfc_uid_button, app);
     } else {
         widget_add_button_element(app->widget, GuiButtonTypeLeft, "Back", nfc_uid_button, app);
-        if(panel == UidPanelEvidence) {
-            const char* label = scene->hint == NfcVUidGen1 ? "Known Gen1" :
-                                scene->hint == NfcVUidGen2 ? "Known Gen2" :
-                                                             "Known Gen3";
-            widget_add_button_element(app->widget, GuiButtonTypeRight, label, nfc_uid_button, app);
+        if(panel == UidPanelEvidence || panel == UidPanelDetails) {
+            widget_add_button_element(
+                app->widget,
+                GuiButtonTypeRight,
+                panel == UidPanelEvidence ? "Details" : "Select",
+                nfc_uid_button,
+                app);
         }
     }
     view_dispatcher_switch_to_view(app->view_dispatcher, NfcViewWidget);
 }
 
-static const char* nfc_uid_hint_name(NfcVUidHint hint) {
-    switch(hint) {
-    case NfcVUidGen1:
-        return "Gen1 size only";
-    case NfcVUidGen2:
-        return "Gen2 size only";
-    case NfcVUidGen3:
-        return "Gen3 marker";
-    default:
-        return "Unknown tag";
+static void nfc_uid_trace_finish(NfcApp* app, const char* result) {
+    NfcUidScene* scene = app->uid_scene;
+    if(!scene->trace) return;
+    if(!nfc_v_trace_finish(
+           scene->trace, app->storage, scene->job ? "uid" : "identify", result, 0)) {
+        app->nfc_v_logging = false;
+        app->nfc_v_log_failed = true;
     }
+    scene->trace = NULL;
+    if(scene->job) nfc_v_uid_set_trace(scene->job, NULL);
 }
 
 static void nfc_uid_evidence(NfcApp* app) {
     NfcUidScene* scene = app->uid_scene;
     FuriString* text = app->text_box_store;
-    if(!scene->job && !scene->blocks) {
-        nfc_uid_view(app, UidPanelResult, "Unknown tag", "Missing memory info.\nNo writes sent.");
-    } else if(!scene->job) {
-        furi_string_printf(
-            text,
-            "%u x %u bytes\n%s\nRead only.",
-            scene->blocks,
-            scene->width,
-            scene->hint == NfcVUidGen3    ? "Config pattern found." :
-            scene->hint == NfcVUidUnknown ? "No reliable match." :
-                                            "May be a regular tag.");
-        nfc_uid_view(
-            app, UidPanelResult, nfc_uid_hint_name(scene->hint), furi_string_get_cstr(text));
-    } else {
-        furi_string_printf(
-            text,
-            "File %.17s\n%u x %u. One tag only.\nUnsure? Go back.",
-            furi_string_get_cstr(app->file_name),
-            scene->blocks,
-            scene->width);
-        nfc_uid_view(
-            app, UidPanelEvidence, nfc_uid_hint_name(scene->hint), furi_string_get_cstr(text));
-    }
+    NfcVGuard guard = nfc_v_guard_check(app->storage, scene->target);
+    const bool blocked = guard != NfcVGuardClear;
+    const char* title = !scene->blocks                ? "Unknown tag" :
+                        guard == NfcVGuardProtected   ? "Tag protected" :
+                        guard == NfcVGuardUnavailable ? "Check SD card" :
+                        scene->job                    ? "UID write check" :
+                                                        "NFC-V read only";
+    const char* action = blocked    ? "Writes blocked." :
+                         scene->job ? "UID write unverified" :
+                                      "Read only.";
+    furi_string_printf(
+        text,
+        "%s %u x %u\n%s\n%s",
+        scene->slix ? "SLIX prefix" : "NFC-V",
+        scene->blocks,
+        scene->width,
+        nfc_v_uid_evidence(scene->hint),
+        action);
+    bool review = scene->job && !blocked && nfc_v_uid_status(scene->job) == NfcVUidReview;
+    if(!review)
+        nfc_uid_trace_finish(
+            app,
+            !scene->blocks              ? "incomplete" :
+            guard == NfcVGuardProtected ? "protected" :
+            blocked                     ? "guard-error" :
+                                          "read-only");
+    nfc_uid_view(
+        app, review ? UidPanelEvidence : UidPanelResult, title, furi_string_get_cstr(text));
+}
+
+static void nfc_uid_details(NfcApp* app) {
+    NfcUidScene* scene = app->uid_scene;
+    furi_string_printf(
+        app->text_box_store,
+        "File %.17s\n%s\nUnsure? Go back.",
+        furi_string_get_cstr(app->file_name),
+        scene->hint == NfcVUidGen3 ? "Check tag model first." : "May be a regular tag.");
+    nfc_uid_view(
+        app, UidPanelDetails, "Know the type?", furi_string_get_cstr(app->text_box_store));
+}
+
+static void nfc_uid_select(NfcApp* app) {
+    app->uid_scene->panel = UidPanelSelect;
+    widget_reset(app->widget);
+    submenu_reset(app->submenu);
+    submenu_set_header(app->submenu, "Verified tag type?");
+    submenu_add_item(
+        app->submenu,
+        "Back",
+        NfcCustomEventViewExit,
+        nfc_protocol_support_common_submenu_callback,
+        app);
+    submenu_add_item(
+        app->submenu,
+        "Gen1",
+        NfcCustomEventUidGen1,
+        nfc_protocol_support_common_submenu_callback,
+        app);
+    submenu_add_item(
+        app->submenu,
+        "Gen2",
+        NfcCustomEventUidGen2,
+        nfc_protocol_support_common_submenu_callback,
+        app);
+    submenu_add_item(
+        app->submenu,
+        "Gen3",
+        NfcCustomEventUidGen3,
+        nfc_protocol_support_common_submenu_callback,
+        app);
+    submenu_set_selected_item(app->submenu, NfcCustomEventViewExit);
+    view_dispatcher_switch_to_view(app->view_dispatcher, NfcViewMenu);
 }
 
 static void nfc_uid_confirm_view(NfcApp* app) {
@@ -156,13 +220,15 @@ static void nfc_uid_confirm_view(NfcApp* app) {
     furi_string_cat(text, "\nNew ");
     for(size_t i = 0; i < ISO15693_3_UID_SIZE; i++)
         furi_string_cat_printf(text, "%02X", requested[i]);
-    furi_string_cat(text, "\nOne tag. Back cancels.");
+    furi_string_cat_printf(text, "\nGen%u. One tag only.", app->uid_scene->selected);
     nfc_uid_view(app, UidPanelConfirm, "Write UID only?", furi_string_get_cstr(text));
 }
 
 static void nfc_uid_finished(NfcApp* app) {
     NfcUidScene* scene = app->uid_scene;
-    if(!scene->job || nfc_v_uid_status(scene->job) == NfcVUidReview) {
+    if(!scene->job || nfc_v_uid_status(scene->job) == NfcVUidReview ||
+       (scene->panel == UidPanelScanning && scene->target[0] == 0xE0 &&
+        nfc_v_guard_check(app->storage, scene->target) != NfcVGuardClear)) {
         nfc_uid_evidence(app);
         return;
     }
@@ -175,6 +241,14 @@ static void nfc_uid_finished(NfcApp* app) {
         furi_delay_ms(30);
         nfc_uid_poll(app, UidPanelWorking, "Verifying UID");
         return;
+    case NfcVUidProtected:
+        title = "Tag protected";
+        message = "UID write blocked.";
+        break;
+    case NfcVUidGuardError:
+        title = "Check SD card";
+        message = "UID write blocked.";
+        break;
     case NfcVUidSuccess:
         title = "UID verified";
         message = "User data and locks\nunchanged.";
@@ -211,6 +285,22 @@ static void nfc_uid_finished(NfcApp* app) {
         message = "Start again.";
         break;
     }
+    static const char* const results[] = {
+        [NfcVUidIdentical] = "identical",
+        [NfcVUidIncomplete] = "incomplete",
+        [NfcVUidUnsupported] = "unsupported",
+        [NfcVUidLocked] = "locked",
+        [NfcVUidUnsafe] = "unsafe",
+        [NfcVUidChanged] = "changed",
+        [NfcVUidCancelled] = "cancelled",
+        [NfcVUidUncertain] = "uncertain",
+        [NfcVUidMismatch] = "verify-failed",
+        [NfcVUidSuccess] = "success",
+        [NfcVUidProtected] = "protected",
+        [NfcVUidGuardError] = "guard-error"};
+    NfcVUidStatus status = nfc_v_uid_status(scene->job);
+    nfc_uid_trace_finish(
+        app, status < COUNT_OF(results) && results[status] ? results[status] : "stopped");
     nfc_uid_view(app, UidPanelResult, title, message);
 }
 
@@ -231,6 +321,8 @@ void nfc_scene_write_uid_on_enter(void* context) {
             return;
         }
     }
+    scene->trace = nfc_v_trace_alloc(app->nfc_v_logging);
+    if(scene->job) nfc_v_uid_set_trace(scene->job, scene->trace);
     nfc_uid_poll(app, UidPanelScanning, write ? "Scan UID target" : "Identify NFC-V");
 }
 
@@ -251,12 +343,27 @@ bool nfc_scene_write_uid_on_event(void* context, SceneManagerEvent event) {
         nfc_uid_finished(app);
     } else if(event.event == NfcCustomEventViewExit && !app->poller) {
         scene_manager_previous_scene(app->scene_manager);
-    } else if(event.event == NfcCustomEventUidKnown && scene->panel == UidPanelEvidence) {
-        nfc_uid_confirm_view(app);
+    } else if(event.event == NfcCustomEventUidDetails && scene->panel == UidPanelEvidence) {
+        nfc_uid_details(app);
+    } else if(event.event == NfcCustomEventUidSelect && scene->panel == UidPanelDetails) {
+        nfc_uid_select(app);
     } else if(
-        event.event == NfcCustomEventUidHold && scene->panel == UidPanelConfirm &&
-        nfc_v_uid_confirm(scene->job, scene->hint)) {
-        nfc_uid_poll(app, UidPanelWorking, "Recheck / write UID");
+        scene->panel == UidPanelSelect && event.event >= NfcCustomEventUidGen1 &&
+        event.event <= NfcCustomEventUidGen3) {
+        scene->selected = (NfcVUidHint)(NfcVUidGen1 + event.event - NfcCustomEventUidGen1);
+        submenu_reset(app->submenu);
+        if(scene->selected != scene->hint) {
+            nfc_uid_trace_finish(app, "profile-mismatch");
+            nfc_uid_view(
+                app, UidPanelResult, "Type mismatch", "Layout disagrees.\nNo writes sent.");
+        } else {
+            nfc_uid_confirm_view(app);
+        }
+    } else if(event.event == NfcCustomEventUidHold && scene->panel == UidPanelConfirm) {
+        if(nfc_v_uid_confirm(scene->job, scene->selected, app->storage))
+            nfc_uid_poll(app, UidPanelWorking, "Recheck / write UID");
+        else
+            nfc_uid_finished(app);
     }
     return true;
 }
@@ -266,6 +373,8 @@ void nfc_scene_write_uid_on_exit(void* context) {
     NfcUidScene* scene = app->uid_scene;
     if(scene->job) nfc_v_uid_cancel(scene->job);
     if(app->poller) nfc_uid_stop(app);
+    nfc_uid_trace_finish(app, "cancelled");
+    submenu_reset(app->submenu);
     widget_reset(app->widget);
     furi_string_reset(app->text_box_store);
     nfc_v_uid_free(scene->job);

@@ -18,5 +18,6 @@
 #define furi_crash(...)  abort()
 #define malloc(n)        calloc(1, (n))
 #define furi_delay_ms(n) ((void)0)
-#define _ATTRIBUTE(x)    __attribute__(x)
+uint32_t furi_get_tick(void);
+#define _ATTRIBUTE(x) __attribute__(x)
 #include <core/string.h>

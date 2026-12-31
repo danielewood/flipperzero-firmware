@@ -1,4 +1,5 @@
 #include "nfc_v_uid.h"
+#include "test_storage.h"
 #include <nfc/protocols/iso15693_3/iso15693_3_poller_i.h>
 #include <nfc/helpers/iso13239_crc.h>
 #include <assert.h>
@@ -17,6 +18,8 @@ typedef enum {
     Locked,
     Same,
     WrongSelection,
+    Protected,
+    NoStorage,
     Cancel,
     Swapped,
     ChangedData,
@@ -217,6 +220,7 @@ static void exercise(
     unsigned fail_at,
     NfcVUidStatus expected,
     unsigned writes) {
+    Storage sd = {0};
     Nfc t = {
         .gen = gen,
         .scenario = scenario,
@@ -238,23 +242,37 @@ static void exercise(
     const uint8_t* desired = scenario == Alternate ? alternate : requested;
     memcpy(input, desired, 8);
     t.job = nfc_v_uid_alloc(input, 8);
+    NfcVTrace* trace = nfc_v_trace_alloc(true);
+    nfc_v_uid_set_trace(t.job, trace);
     memset(input, 0, 8);
     assert(t.job && !memcmp(nfc_v_uid_requested(t.job), desired, 8));
-    assert(!nfc_v_uid_confirm(t.job, gen));
+    assert(!nfc_v_uid_confirm(t.job, gen, &sd));
     NfcVUidStatus result = activate(&t);
     assert(!t.writes && !t.masks && !t.guard);
     if(result == NfcVUidReview) {
         assert(nfc_v_uid_hint(nfc_v_uid_before(t.job)) == gen);
         if(scenario == Cancel) nfc_v_uid_cancel(t.job);
-        if(scenario == WrongSelection) {
-            assert(!nfc_v_uid_confirm(t.job, NfcVUidGen1));
+        if(scenario == Protected || scenario == NoStorage) {
+            const uint8_t* target = nfc_v_uid_before(t.job)->uid;
+            assert(nfc_v_guard_check(&sd, target) == NfcVGuardClear);
+            if(scenario == Protected) {
+                assert(nfc_v_guard_change(&sd, target, true));
+                assert(nfc_v_guard_check(&sd, desired) == NfcVGuardClear);
+            } else
+                sd.failed = true;
+            assert(!nfc_v_uid_confirm(t.job, gen, &sd));
+            sd.failed = false;
+            result = activate(&t);
+            assert(!t.writes && !t.masks && !t.guard);
+        } else if(scenario == WrongSelection) {
+            assert(!nfc_v_uid_confirm(t.job, NfcVUidGen1, &sd));
             result = nfc_v_uid_status(t.job);
         } else if(scenario == Cancel) {
-            assert(!nfc_v_uid_confirm(t.job, gen));
+            assert(!nfc_v_uid_confirm(t.job, gen, &sd));
             result = activate(&t);
         } else {
-            assert(nfc_v_uid_confirm(t.job, gen));
-            assert(!nfc_v_uid_confirm(t.job, gen));
+            assert(nfc_v_uid_confirm(t.job, gen, &sd));
+            assert(!nfc_v_uid_confirm(t.job, gen, &sd));
             t.approved = true;
             if(scenario == Swapped) t.uid[0] ^= 1;
             if(scenario == ChangedData) t.data[blocks * 4 - 1] ^= 1;
@@ -283,9 +301,18 @@ static void exercise(
             writes);
         abort();
     }
-    assert(!nfc_v_uid_confirm(t.job, gen));
+    assert(!nfc_v_uid_confirm(t.job, gen, &sd));
     nfc_v_uid_process(t.job, NULL, NULL);
     assert(t.writes == writes);
+    assert(sd.opens == (scenario == Protected ? 1U : 0U));
+    assert(nfc_v_trace_finish(trace, &sd, "uid", "test", 0));
+    assert(strstr(sd.log, "op=uid") && !strstr(sd.log, "E01122") && !strstr(sd.log, "77665544"));
+    if(scenario == Protected || scenario == NoStorage)
+        assert(!strstr(sd.log, "cmd=21") && !strstr(sd.log, "cmd=E0"));
+    if(scenario == ErrorAck) assert(strstr(sd.log, "tag_err=03"));
+    if(scenario == NoAck) assert(strstr(sd.log, "cmd=E0") && strstr(sd.log, "response=timeout"));
+    if(scenario == Normal)
+        assert(strstr(sd.log, "cmd=2B arg=FF us=16") && strstr(sd.log, "truncated=0"));
     nfc_v_uid_free(t.job);
     count++;
 }
@@ -295,6 +322,10 @@ int main(void) {
     assert(!nfc_v_uid_alloc(NULL, 8) && !nfc_v_uid_alloc(requested, 7));
     assert(!nfc_v_uid_alloc((uint8_t[8]){1}, 8));
     assert(nfc_v_uid_hint(NULL) == NfcVUidUnknown);
+    CASE(1, 28, Protected, Protected, 0);
+    CASE(2, 64, Protected, Protected, 0);
+    CASE(3, 80, Protected, Protected, 0);
+    CASE(2, 64, NoStorage, GuardError, 0);
     CASE(1, 28, Normal, Success, 4);
     CASE(1, 40, Normal, Success, 4);
     CASE(1, 56, Normal, Success, 4);
@@ -306,7 +337,7 @@ int main(void) {
     CASE(1, 28, GuardReadable, Unsafe, 0);
     CASE(1, 28, GuardTimeout, Unsafe, 0);
     CASE(3, 80, NoMarker, Unsupported, 0);
-    CASE(3, 80, BadMirror, Unsafe, 0);
+    CASE(3, 80, BadMirror, Unsupported, 0);
     CASE(2, 64, ConflictingMarker, Unsupported, 0);
     CASE(2, 64, InfoMismatch, Unsafe, 0);
     CASE(2, 64, InfoChanged, Unsafe, 0);

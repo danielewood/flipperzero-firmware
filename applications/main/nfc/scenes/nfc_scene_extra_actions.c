@@ -7,6 +7,7 @@ enum SubmenuIndex {
     SubmenuIndexMfUltralightUnlock,
     SubmenuIndexSlixUnlock,
     SubmenuIndexIdentifyNfcV,
+    SubmenuIndexDiagnostics,
 };
 
 void nfc_scene_extra_actions_submenu_callback(void* context, uint32_t index) {
@@ -29,6 +30,14 @@ void nfc_scene_extra_actions_on_enter(void* context) {
         submenu,
         "Identify NFC-V tag",
         SubmenuIndexIdentifyNfcV,
+        nfc_scene_extra_actions_submenu_callback,
+        instance);
+    submenu_add_item(
+        submenu,
+        instance->nfc_v_log_failed ? "NFC-V log failed" :
+        instance->nfc_v_logging    ? "NFC-V log ON" :
+                                     "NFC-V log OFF",
+        SubmenuIndexDiagnostics,
         nfc_scene_extra_actions_submenu_callback,
         instance);
     submenu_add_item(
@@ -65,7 +74,37 @@ bool nfc_scene_extra_actions_on_event(void* context, SceneManagerEvent event) {
     bool consumed = false;
 
     if(event.type == SceneManagerEventTypeCustom) {
-        if(event.event == SubmenuIndexIdentifyNfcV) {
+        if(event.event == SubmenuIndexDiagnostics) {
+            DialogMessage* dialog = dialog_message_alloc();
+            dialog_message_set_header(
+                dialog,
+                instance->nfc_v_logging ? "Stop NFC-V log?" : "Log NFC-V session?",
+                64,
+                1,
+                AlignCenter,
+                AlignTop);
+            dialog_message_set_text(
+                dialog,
+                instance->nfc_v_log_failed ?
+                    "Log failed. Check SD.\n/ext/nfc/nfcv.log\nRetry logging?" :
+                    "Timing and errors\n/ext/nfc/nfcv.log\nUntil NFC app closes",
+                64,
+                14,
+                AlignCenter,
+                AlignTop);
+            dialog_message_set_buttons(
+                dialog, "Back", NULL, instance->nfc_v_logging ? "Stop" : "Enable");
+            if(dialog_message_show(instance->dialogs, dialog) == DialogMessageButtonRight) {
+                instance->nfc_v_logging = !instance->nfc_v_logging;
+                instance->nfc_v_log_failed = false;
+                submenu_change_item_label(
+                    instance->submenu,
+                    SubmenuIndexDiagnostics,
+                    instance->nfc_v_logging ? "NFC-V log ON" : "NFC-V log OFF");
+            }
+            dialog_message_free(dialog);
+            consumed = true;
+        } else if(event.event == SubmenuIndexIdentifyNfcV) {
             scene_manager_set_scene_state(instance->scene_manager, NfcSceneWriteUid, 0);
             scene_manager_next_scene(instance->scene_manager, NfcSceneWriteUid);
             consumed = true;

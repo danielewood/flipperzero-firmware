@@ -1,10 +1,14 @@
 #include "slix_write.h"
+#include "../iso15693_3/nfc_v_guard.h"
+#include "../iso15693_3/nfc_v_trace.h"
 
 #include <nfc/protocols/slix/slix_poller.h>
 #include <stdatomic.h>
 
 struct NfcSlixWrite {
     SlixWriter* writer;
+    NfcVTrace* trace;
+    NfcVGuard guard;
     bool confirmed;
     atomic_bool cancel;
     // Only the NFC worker updates these while polling. Join it before rendering a result.
@@ -20,8 +24,19 @@ static NfcCommand nfc_slix_write_callback(NfcGenericEventEx event, void* context
 
     const SlixWriteStatus previous = job->status;
     if(previous == SlixWriteWriting) job->write_attempted = true;
-    job->status =
-        slix_writer_step(job->writer, event.poller, event.parent_event_data, &job->progress);
+    SlixWriteExchange exchange;
+    uint32_t start = nfc_v_trace_start(job->trace);
+    job->status = slix_writer_step_ex(
+        job->writer, event.poller, event.parent_event_data, &job->progress, &exchange);
+    nfc_v_trace_record(
+        job->trace,
+        start,
+        exchange.command,
+        exchange.block,
+        exchange.result,
+        job->progress.tag_error);
+    if(previous == SlixWriteSearching && job->status == SlixWriteScanning)
+        nfc_v_trace_detection(job->trace, 28, 4, "base-SLIX");
     switch(job->status) {
     case SlixWriteSearching:
     case SlixWriteScanning:
@@ -82,7 +97,8 @@ static void
     widget_add_string_element(widget, 64, 2, AlignCenter, AlignTop, FontPrimary, title);
     widget_add_string_multiline_element(
         widget, 64, 15, AlignCenter, AlignTop, FontSecondary, text);
-    const bool preview = instance->slix_write->status == SlixWritePreview;
+    const bool preview = instance->slix_write->status == SlixWritePreview &&
+                         instance->slix_write->guard == NfcVGuardClear;
     widget_add_button_element(
         widget, GuiButtonTypeLeft, preview ? "Cancel" : "Back", nfc_slix_write_button, instance);
     if(preview) {
@@ -110,10 +126,65 @@ static void nfc_slix_write_preview(NfcApp* instance) {
     nfc_slix_write_show(instance, instance->text_store, furi_string_get_cstr(text), false);
 }
 
+static void nfc_slix_trace_finish(NfcApp* instance) {
+    struct NfcSlixWrite* job = instance->slix_write;
+    if(!job->trace) return;
+    const char* result = "cancelled";
+    if(job->guard == NfcVGuardProtected)
+        result = "protected";
+    else if(job->guard == NfcVGuardUnavailable)
+        result = "guard-error";
+    else {
+        switch(job->status) {
+        case SlixWriteIdentical:
+            result = "identical";
+            break;
+        case SlixWriteSuccess:
+            result = "success";
+            break;
+        case SlixWriteWrongTag:
+            result = "wrong-tag";
+            break;
+        case SlixWriteChanged:
+            result = "changed";
+            break;
+        case SlixWriteLocked:
+            result = "locked";
+            break;
+        case SlixWriteReadFailed:
+            result = "read-failed";
+            break;
+        case SlixWriteFailed:
+            result = "write-failed";
+            break;
+        case SlixWriteVerifyFailed:
+            result = "verify-failed";
+            break;
+        default:
+            break;
+        }
+    }
+    if(!nfc_v_trace_finish(job->trace, instance->storage, "data", result, job->progress.verified)) {
+        instance->nfc_v_log_failed = true;
+        instance->nfc_v_logging = false;
+    }
+    job->trace = NULL;
+}
+
 static void nfc_slix_write_result(NfcApp* instance) {
     const struct NfcSlixWrite* job = instance->slix_write;
     const SlixWriteProgress* progress = &job->progress;
     const char* title;
+    if(job->guard != NfcVGuardClear) {
+        nfc_slix_trace_finish(instance);
+        nfc_slix_write_show(
+            instance,
+            job->guard == NfcVGuardProtected ? "Tag protected" : "Check SD card",
+            "Data write blocked.\nNo blocks written.",
+            false);
+        return;
+    }
+    if(job->status != SlixWritePreview) nfc_slix_trace_finish(instance);
     switch(job->status) {
     case SlixWritePreview:
         nfc_slix_write_preview(instance);
@@ -183,7 +254,9 @@ void nfc_scene_write_on_enter_slix(NfcApp* instance) {
     instance->slix_write = job;
     instance->poller = NULL;
     atomic_init(&job->cancel, false);
+    job->guard = NfcVGuardClear;
     job->writer = slix_writer_alloc(source);
+    if(job->writer) job->trace = nfc_v_trace_alloc(instance->nfc_v_logging);
     if(job->writer) {
         nfc_slix_write_start(instance);
     } else {
@@ -193,6 +266,7 @@ void nfc_scene_write_on_enter_slix(NfcApp* instance) {
 
 void nfc_scene_write_on_exit_slix(NfcApp* instance) {
     struct NfcSlixWrite* job = instance->slix_write;
+    nfc_slix_trace_finish(instance);
     if(job->writer) slix_writer_free(job->writer);
     free(job);
     instance->slix_write = NULL;
@@ -222,6 +296,8 @@ bool nfc_scene_write_on_event_slix(NfcApp* instance, SceneManagerEvent event) {
         nfc_poller_free(instance->poller);
         instance->poller = NULL;
         nfc_blink_stop(instance);
+        if(job->status == SlixWritePreview || job->status == SlixWriteIdentical)
+            job->guard = nfc_v_guard_check(instance->storage, job->progress.uid);
         nfc_slix_write_result(instance);
         return true;
     }
@@ -230,7 +306,12 @@ bool nfc_scene_write_on_event_slix(NfcApp* instance, SceneManagerEvent event) {
     if(event.event == NfcCustomEventViewExit) {
         scene_manager_previous_scene(instance->scene_manager);
     } else if(event.event == NfcCustomEventSlixWriteConfirm && job->status == SlixWritePreview) {
-        slix_writer_confirm(job->writer);
+        if(job->guard != NfcVGuardClear) return true;
+        job->guard = nfc_v_guard_confirm_data(instance->storage, job->writer, &job->progress);
+        if(job->guard != NfcVGuardClear) {
+            nfc_slix_write_result(instance);
+            return true;
+        }
         job->confirmed = true;
         job->status = SlixWriteSearching;
         nfc_slix_write_start(instance);

@@ -162,6 +162,9 @@ struct NfcApp {
     SlixUnlock* slix_unlock;
     struct NfcSlixWrite* slix_write;
     struct NfcUidScene* uid_scene;
+    bool nfc_v_logging;
+    bool nfc_v_log_failed;
+    bool nfc_v_guard_held;
     NfcMfClassicDictAttackContext nfc_dict_context;
     NfcMfUltralightCDictContext mf_ultralight_c_dict_context;
     Mfkey32Logger* mfkey32_logger;

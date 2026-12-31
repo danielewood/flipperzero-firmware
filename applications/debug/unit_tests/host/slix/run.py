@@ -75,6 +75,11 @@ if __name__ == "__main__":
         transport = [
             *flags,
             *shared,
+            "-I",
+            NFC_V_APP,
+            NFC_V_APP / "nfc_v_guard.c",
+            NFC_V_APP / "nfc_v_trace.c",
+            "test_storage.c",
             LIB / "toolbox/bit_buffer.c",
             LIB / "nfc/helpers/iso13239_crc.c",
             ISO / "iso15693_3_i.c",
@@ -85,8 +90,6 @@ if __name__ == "__main__":
         run(
             Path(tmp) / "uid",
             *transport,
-            "-I",
-            NFC_V_APP,
             NFC_V_APP / "nfc_v_uid.c",
             "test_uid.c",
         )

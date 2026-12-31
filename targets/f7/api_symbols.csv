@@ -1,5 +1,5 @@
 entry,status,name,type,params
-Version,+,88.7,,
+Version,+,88.8,,
 Header,+,applications/drivers/subghz/cc1101_ext/cc1101_ext_interconnect.h,,
 Header,+,applications/services/bt/bt_service/bt.h,,
 Header,+,applications/services/bt/bt_service/bt_keys_storage.h,,
@@ -3306,6 +3306,7 @@ Function,+,slix_writer_confirm,void,SlixWriter*
 Function,+,slix_writer_free,void,SlixWriter*
 Function,+,slix_writer_is_supported,_Bool,const SlixData*
 Function,+,slix_writer_step,SlixWriteStatus,"SlixWriter*, SlixPoller*, const Iso15693_3PollerEvent*, SlixWriteProgress*"
+Function,+,slix_writer_step_ex,SlixWriteStatus,"SlixWriter*, SlixPoller*, const Iso15693_3PollerEvent*, SlixWriteProgress*, SlixWriteExchange*"
 Function,-,sniprintf,int,"char*, size_t, const char*, ..."
 Function,+,snprintf,int,"char*, size_t, const char*, ..."
 Function,-,sprintf,int,"char*, const char*, ..."

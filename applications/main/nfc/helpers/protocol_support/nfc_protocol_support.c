@@ -268,6 +268,14 @@ static void nfc_protocol_support_scene_read_menu_on_enter(NfcApp* instance) {
     }
 
     nfc_protocol_support[protocol]->scene_read_menu.on_enter(instance);
+    if(protocol == NfcProtocolIso15693_3 || protocol == NfcProtocolSlix) {
+        submenu_add_item(
+            submenu,
+            "Tag protection",
+            SubmenuIndexCommonTagProtection,
+            nfc_protocol_support_common_submenu_callback,
+            instance);
+    }
 
     submenu_add_item(
         submenu,
@@ -290,7 +298,10 @@ static bool
     if(event.type == SceneManagerEventTypeCustom) {
         scene_manager_set_scene_state(instance->scene_manager, NfcSceneReadMenu, event.event);
 
-        if(event.event == SubmenuIndexCommonSave) {
+        if(event.event == SubmenuIndexCommonTagProtection) {
+            scene_manager_next_scene(instance->scene_manager, NfcSceneTagProtection);
+            consumed = true;
+        } else if(event.event == SubmenuIndexCommonSave) {
             scene_manager_next_scene(instance->scene_manager, NfcSceneSaveName);
             consumed = true;
         } else if(event.event == SubmenuIndexCommonInfo) {
@@ -424,6 +435,12 @@ static void nfc_protocol_support_scene_saved_menu_on_enter(NfcApp* instance) {
     if(nfc_v) {
         submenu_add_item(
             submenu,
+            "Tag protection",
+            SubmenuIndexCommonTagProtection,
+            nfc_protocol_support_common_submenu_callback,
+            instance);
+        submenu_add_item(
+            submenu,
             "Write UID",
             SubmenuIndexCommonWriteUid,
             nfc_protocol_support_common_submenu_callback,
@@ -475,6 +492,9 @@ static bool
 
         if(event.event == SubmenuIndexCommonRestore) {
             scene_manager_next_scene(instance->scene_manager, NfcSceneRestoreOriginalConfirm);
+            consumed = true;
+        } else if(event.event == SubmenuIndexCommonTagProtection) {
+            scene_manager_next_scene(instance->scene_manager, NfcSceneTagProtection);
             consumed = true;
         } else if(event.event == SubmenuIndexCommonWriteUid) {
             const NfcProtocol protocol = nfc_device_get_protocol(instance->nfc_device);

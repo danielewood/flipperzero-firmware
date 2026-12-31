@@ -7,6 +7,7 @@
 struct SlixWriter {
     SlixWriteStatus state;
     SlixWriteProgress progress;
+    SlixWriteExchange exchange;
     SlixPlanImage source;
     uint8_t source_bytes[SLIX_PLAN_BYTES];
     SlixWritePlan preview;
@@ -85,6 +86,7 @@ static SlixWriteStatus slix_writer_identify(SlixWriter* writer, Iso15693_3Poller
     Iso15693_3SystemInfo info = {};
     Iso15693_3Error error =
         iso15693_3_poller_get_system_info_addressed(poller, &writer->target, &info);
+    writer->exchange = (SlixWriteExchange){ISO15693_3_CMD_GET_SYS_INFO, UINT8_MAX, error};
     if(error == Iso15693_3ErrorUidMismatch) return SlixWriteWrongTag;
     if(error != Iso15693_3ErrorNone) return SlixWriteReadFailed;
     if(!slix_writer_has_geometry(&info)) return SlixWriteWrongTag;
@@ -107,6 +109,7 @@ static SlixWriteStatus slix_writer_scan(SlixWriter* writer, Iso15693_3Poller* po
         uint8_t* bytes = &writer->current[progress->block * SLIX_PLAN_WIDTH];
         Iso15693_3Error error = iso15693_3_poller_read_block_addressed(
             poller, &writer->target, progress->block, bytes, SLIX_PLAN_WIDTH);
+        writer->exchange = (SlixWriteExchange){ISO15693_3_CMD_READ_BLOCK, progress->block, error};
         if(error != Iso15693_3ErrorNone) return SlixWriteReadFailed;
         if(++progress->block == SLIX_PLAN_BLOCKS) progress->block = UINT8_MAX;
         return SlixWriteScanning;
@@ -115,6 +118,7 @@ static SlixWriteStatus slix_writer_scan(SlixWriter* writer, Iso15693_3Poller* po
     uint8_t locks[SLIX_PLAN_BLOCKS];
     Iso15693_3Error error = iso15693_3_poller_get_blocks_security_addressed(
         poller, &writer->target, locks, sizeof(locks));
+    writer->exchange = (SlixWriteExchange){ISO15693_3_CMD_GET_BLOCKS_SECURITY, 0, error};
     if(error != Iso15693_3ErrorNone) return SlixWriteReadFailed;
 
     SlixPlanImage target = {
@@ -162,6 +166,7 @@ static SlixWriteStatus slix_writer_write(SlixWriter* writer, Iso15693_3Poller* p
     const uint8_t* desired = &writer->preview.desired[progress->block * SLIX_PLAN_WIDTH];
     Iso15693_3Error error = iso15693_3_poller_write_block_addressed(
         poller, &writer->target, progress->block, desired, SLIX_PLAN_WIDTH, &progress->tag_error);
+    writer->exchange = (SlixWriteExchange){ISO15693_3_CMD_WRITE_BLOCK, progress->block, error};
     if(progress->tag_error == ISO15693_3_RESP_ERROR_BLOCK_LOCKED) return SlixWriteLocked;
     if(error != Iso15693_3ErrorNone && error != Iso15693_3ErrorTimeout) return SlixWriteFailed;
 
@@ -176,6 +181,7 @@ static SlixWriteStatus slix_writer_verify(SlixWriter* writer, Iso15693_3Poller* 
     uint8_t bytes[SLIX_PLAN_WIDTH];
     Iso15693_3Error error = iso15693_3_poller_read_block_addressed(
         poller, &writer->target, progress->block, bytes, sizeof(bytes));
+    writer->exchange = (SlixWriteExchange){ISO15693_3_CMD_READ_BLOCK, progress->block, error};
     if(error != Iso15693_3ErrorNone || memcmp(bytes, desired, sizeof(bytes)) != 0) {
         return SlixWriteVerifyFailed;
     }
@@ -236,12 +242,23 @@ SlixWriteStatus slix_writer_step(
     SlixPoller* poller,
     const Iso15693_3PollerEvent* event,
     SlixWriteProgress* progress) {
+    return slix_writer_step_ex(writer, poller, event, progress, NULL);
+}
+
+SlixWriteStatus slix_writer_step_ex(
+    SlixWriter* writer,
+    SlixPoller* poller,
+    const Iso15693_3PollerEvent* event,
+    SlixWriteProgress* progress,
+    SlixWriteExchange* exchange) {
     furi_check(writer);
     furi_check(poller);
     furi_check(event);
     furi_check(progress);
 
+    writer->exchange = (SlixWriteExchange){0};
     writer->state = slix_writer_advance(writer, poller->iso15693_3_poller, event);
+    if(exchange) *exchange = writer->exchange;
     *progress = writer->progress;
     return writer->state;
 }

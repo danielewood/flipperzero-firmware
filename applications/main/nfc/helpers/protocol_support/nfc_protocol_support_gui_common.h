@@ -22,6 +22,7 @@ enum {
     SubmenuIndexCommonDelete, /**< Delete menu option. */
     SubmenuIndexCommonRestore, /**< Restore menu option. */
     SubmenuIndexCommonWriteUid, /**< Explicit saved NFC-V UID operation. */
+    SubmenuIndexCommonTagProtection,
     SubmenuIndexCommonMax, /**< Special value, internal use. */
 };
 

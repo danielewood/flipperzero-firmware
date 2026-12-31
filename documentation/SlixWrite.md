@@ -19,6 +19,16 @@ The profile excludes SLIX-S, SLIX-L, SLIX2 and other geometries. Identify unfami
 
 **Edit saved UID** saves a new file with the radio off. **Identify NFC-V tag** and **NFC-V check vanity** are read-only. Only **Write UID** can start the experimental UID programmer. It takes eight bytes from the selected file and has its own poller, review and one-time confirmation. It never imports the file's user memory, locks or settings.
 
+### Protect a tag locally
+
+1. Choose **Read → More → Tag protection** or **Saved → [file] → Tag protection**. Check the eight-byte UID. If you edited a copy, use the original capture or read the tag again.
+2. Choose **Protect**. The screen changes to **Tag protected** after the SD entry has been verified. Back returns without removing protection. Reading, saving, editing a copy and emulation remain available.
+3. Removal requires a fresh long OK on that UID's **Tag protected** screen. The two write workflows have no override.
+
+The [guard](../applications/main/nfc/helpers/protocol_support/iso15693_3/nfc_v_guard.c) checks the **live destination** before offering confirmation and again when accepting it. The writer then requires a fresh read matching that destination. A protected source can still supply data to a different target. An SD lookup error blocks both operations. If you see **Check SD card**, check the card and the tag's protection screen.
+
+Protection applies to this NFC app on this SD card. Each UID has a private marker named `/ext/nfc/.protect-<16 uppercase hex digits>`. The filename contains the UID. Include hidden files in private backups. Even an empty marker blocks writes. Removal, replacement of the card or changing the tag's UID with an external reader can remove coverage. Tags sharing a UID share the rule. This feature cannot lock a chip or stop other apps, CLI commands or readers.
+
 ### Edit a saved file
 
 1. Open **NFC → Saved → [ISO 15693 or SLIX file] → Edit saved UID**. Enter seven bytes after `E0`. The prefix indicator updates while you edit.
@@ -31,10 +41,10 @@ Open **NFC → Extra Actions → Identify NFC-V tag**. This runs ordinary ISO 15
 
 | Display | Observation on a complete read | Interpretation |
 | --- | --- | --- |
-| Gen1 size only | 28, 40 or 56 blocks × 4 bytes | Ordinary tags can have the same size. |
-| Gen2 size only | 64 blocks × 4 bytes | A 256-byte listing alone cannot establish Gen2. |
-| Gen3 marker | 80 blocks × 4 bytes with the documented eight-byte pattern at blocks `14` and `15` (hex) | Consistent with an unfinalized Gen3 sample. Writing additionally requires its UID mirror to match. |
-| Unknown tag | Incomplete memory, unsupported layout or conflicting marker | No programming path. |
+| Gen1 size only (low) | 28, 40 or 56 blocks × 4 bytes | Ordinary tags can have the same size. |
+| Gen2 size only (low) | 64 blocks × 4 bytes | A 256-byte listing alone cannot establish Gen2. |
+| Gen3 marker (high) | 80 blocks × 4 bytes, the documented eight-byte pattern at blocks `14` and `15` (hex) and the matching current UID in `10` and `11` | Consistent with an unfinalized Gen3 sample. No guarantee of writability. |
+| Unknown / unsupported | Incomplete memory, unsupported layout or conflicting marker | No programming path. |
 
 The [Proxmark3 observations](https://github.com/RfidResearchGroup/proxmark3/blob/86468b9f136df5e501775a64c4fe9350a60c324c/doc/magic_cards_notes.md#iso15693-magic) give no reliable passive test for Gen1 or Gen2. The app never attempts a write to discover the generation. Confirm the command family independently for the exact product before using the next operation.
 
@@ -42,14 +52,30 @@ The [Proxmark3 observations](https://github.com/RfidResearchGroup/proxmark3/blob
 
 **Experimental. No physical tag profile has been validated on this build.** Isolate one tag before starting. These programming frames are unaddressed. Identical UIDs, a silent tag or a tag brought into the field after the scan can defeat multi-tag checks. A partial write can leave an unexpected UID or make a tag unreadable.
 
-1. Choose **Saved → [file] → Write UID**. Check the filename and destination layout. A matching UID finishes with zero programming commands. Missing lock status, any locked block or a mismatched addressed system information response stops the operation.
-2. Select **Known Gen1**, **Known Gen2** or **Known Gen3** only when you know the proposed profile is correct. Otherwise go back. Compare the complete **Old** and **New** values in display order. Hold OK on this screen to authorize one attempt. A tap or a hold carried over from the previous screen cannot authorize it.
+1. Choose **Saved → [file] → Write UID**. Review the prefix, geometry and confidence. **UID write unverified** warns that the observations alone cannot establish programmability. A matching UID finishes with zero programming commands. Local protection, missing lock status, a locked block or a mismatched addressed system information response stops the operation.
+2. Open **Details**. Verify the filename and the tag model independently. Choose **Select** only for a known model. The menu defaults to **Back**. Explicitly choose Gen1, Gen2 or Gen3. A mismatch ends the attempt. Compare **Old**, **New** and generation, then hold OK to authorize one attempt. A tap or a hold carried over from the previous screen cannot authorize it.
 3. Keep the target still. The [scene](../applications/main/nfc/scenes/nfc_scene_write_uid.c) restarts the poller. The job checks identity, geometry, data, metadata and lock status again. It checks an inventory mask for the current UID, probes 56 disjoint masks for other `E0` UIDs and rechecks addressed system information and inventory. An incompatible mask response stops the attempt.
 4. After programming, the app resets the field and reads the tag again. **UID verified** requires a matching new UID and unchanged memory, lock map and reported metadata, except for the two Gen3 UID registers. **Check tag** means the result may be partial. Inspect independently before doing anything else. Back stops further programming after any in-flight exchange. No automatic retry, fallback or rollback occurs.
 
 There is no general unlock mode. The [Proxmark3 sequences](https://github.com/RfidResearchGroup/proxmark3/blob/86468b9f136df5e501775a64c4fe9350a60c324c/armsrc/iso15693.c#L3512-L3800) are confined to the confirmed job. Gen1 requires all four special addresses to be outside advertised memory and return an explicit block-unavailable error on read. It then sends two preparation writes and the UID pair. Gen2 uses its dedicated vendor command for preparation and the UID pair. Gen3 only changes the matching configuration pair. The app never finalizes or permanently locks a UID.
 
 The provisional 22 ms wait and strict single-byte `00` acknowledgements may reject some tags, including previously prepared Gen1 units. A missing or malformed reply stops the sequence and leaves the result uncertain even if the UID appears to have changed.
+
+## Optional NFC-V diagnostics
+
+Open **Extra Actions → NFC-V log OFF → Enable**. Logging stops when you close the NFC app or select **NFC-V log ON → Stop**. It starts disabled on each launch. **NFC-V log failed** means the app disabled logging after a storage failure. Check the SD card before enabling it again. A log failure does not change the reported RF outcome.
+
+The [logger](../applications/main/nfc/helpers/protocol_support/iso15693_3/nfc_v_trace.c) buffers one operation in RAM. It appends a summary and up to 152 exchange records to `/ext/nfc/nfcv.log` after the poller stops. At 128 KiB the next operation starts a fresh file. Copy out important traces before reaching that limit. The file excludes UIDs, names, raw frames, passwords and user bytes.
+
+| Field | Meaning |
+| --- | --- |
+| `tick`, `op`, `layout`, `evidence` | Device tick at operation start, identification or writer type, observed geometry and classification where available. |
+| `result`, `verified_blocks`, `frames`, `truncated` | Final outcome, verified user writes, number of recorded exchanges and buffer overflow flag. |
+| `cmd`, `arg` | Hex opcode and block, register or inventory mask bit count. `FF` denotes no index for system information. |
+| `us` | Approximate microseconds for the software exchange, including processing. Measure actual air timing with a second reader. |
+| `response`, `tag_err` | Result label and [ISO error enum](../lib/nfc/protocols/iso15693_3/iso15693_3.h), plus the explicit tag error in hex when available. |
+
+Identification records a summary. Writer traces cover the explicit exchanges after ordinary activation. Expected timeouts on the isolation masks can be normal. Check the operation result and verification before interpreting any individual response. The data writer uses the additive `slix_writer_step_ex` API in 88.8. Install matching firmware and resources together.
 
 ## Custom NFC-V identifiers and 256-byte tags
 

@@ -70,6 +70,22 @@ SlixWriteStatus slix_writer_step(
     const Iso15693_3PollerEvent* event,
     SlixWriteProgress* progress);
 
+/** Metadata for one addressed exchange. Command zero means no frame was issued.
+ * Contains no UID, user memory or credentials. */
+typedef struct {
+    uint8_t command;
+    uint8_t block;
+    Iso15693_3Error result;
+} SlixWriteExchange;
+
+/** Same operation as slix_writer_step, with optional per-command diagnostics. */
+SlixWriteStatus slix_writer_step_ex(
+    SlixWriter* writer,
+    SlixPoller* poller,
+    const Iso15693_3PollerEvent* event,
+    SlixWriteProgress* progress,
+    SlixWriteExchange* exchange);
+
 /**
  * @brief Enumeration of possible Slix poller event types.
  */

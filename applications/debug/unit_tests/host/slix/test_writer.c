@@ -2,10 +2,16 @@
 #include <nfc/protocols/slix/slix_write_plan.h>
 #include <nfc/helpers/iso13239_crc.h>
 #include <assert.h>
+#include "nfc_v_guard.h"
+#include "nfc_v_trace.h"
+#include "test_storage.h"
 
 /* Simulated ISO15693-3 transceiver. No device or RF interfaces are present. */
 enum Fault {
     Nominal,
+    Protected,
+    MissingCard,
+    ProtectedSource,
     LastUnaddressedTimeout,
     UnaddressedStatusTimeout,
     UnaddressedUnsupported,
@@ -288,7 +294,14 @@ static SlixWriteStatus run_stage(SlixWriter* writer, Nfc* tag, SlixWriteProgress
     for(;;) {
         assert(loops++ < 130);
         unsigned before = tag->calls;
-        status = slix_writer_step(writer, &slix, &event, progress);
+        SlixWriteExchange exchange = {0};
+        status = slix_writer_step_ex(writer, &slix, &event, progress, &exchange);
+        assert((exchange.command != 0) == (tag->calls != before));
+        if(exchange.command == 0x21) {
+            assert(exchange.block < 28 && tag->confirmed);
+            if(tag->fault == WriteTimeoutLost || tag->fault == WriteTimeoutLanded)
+                assert(exchange.result == Iso15693_3ErrorTimeout);
+        }
         assert(tag->calls - before <= 1);
         if(tag->fault == CancelAfterFirstBlock && progress->verified == 1) break;
         if(status != SlixWriteScanning && status != SlixWriteWriting &&
@@ -354,8 +367,16 @@ static void test_transfer(
         if(f == DifferentAfterConfirm) t.memory[48] = 0x99;
         if(f == NewLockAfterConfirm) t.locks[27] = 1;
         if(f == ChangedStatusAfterConfirm) t.locks[0] = 1;
-        slix_writer_confirm(w);
-        t.confirmed = true;
+        Storage sd = {0};
+        if(f == Protected) assert(nfc_v_guard_change(&sd, p.uid, true));
+        if(f == ProtectedSource) assert(nfc_v_guard_change(&sd, image->uid, true));
+        if(f == MissingCard) sd.failed = true;
+        NfcVGuard guard = nfc_v_guard_confirm_data(&sd, w, &p);
+        assert(
+            guard == (f == Protected   ? NfcVGuardProtected :
+                      f == MissingCard ? NfcVGuardUnavailable :
+                                         NfcVGuardClear));
+        t.confirmed = guard == NfcVGuardClear;
         status = run_stage(w, &t, &p);
     }
     if(status != expected || t.writes != writes || p.verified != verified ||
@@ -393,10 +414,60 @@ static void test_transfer(
     iso15693_3_free(image);
     check_pass(name);
 }
+static void storage_tests(void) {
+    Storage sd = {0};
+    uint8_t alt[8];
+    memcpy(alt, uid, 8);
+    alt[7] ^= 1;
+    assert(nfc_v_guard_check(NULL, uid) == NfcVGuardUnavailable);
+    assert(nfc_v_guard_check(&sd, NULL) == NfcVGuardUnavailable);
+    sd.missing_folder = true;
+    assert(nfc_v_guard_check(&sd, uid) == NfcVGuardUnavailable);
+    sd.missing_folder = false;
+    assert(nfc_v_guard_change(&sd, uid, true));
+    assert(!strcmp(sd.marker, "/ext/nfc/.protect-E004011011223344"));
+    assert(nfc_v_guard_check(&sd, alt) == NfcVGuardClear);
+    assert(!nfc_v_guard_change(&sd, alt, false));
+    assert(!nfc_v_guard_change(&sd, uid, true));
+    sd.failed = true;
+    assert(!nfc_v_guard_change(&sd, uid, false));
+    sd.failed = false;
+    assert(nfc_v_guard_check(&sd, uid) == NfcVGuardProtected);
+    assert(nfc_v_guard_change(&sd, uid, false));
+    assert(nfc_v_guard_check(&sd, uid) == NfcVGuardClear);
+    check_pass("guard persists by exact UID and handles failed removal");
+
+    unsigned before = sd.opens;
+    NfcVTrace* trace = nfc_v_trace_alloc(false);
+    assert(!trace && !nfc_v_trace_start(trace));
+    assert(nfc_v_trace_finish(trace, &sd, "data", "cancelled", 0) && sd.opens == before);
+    trace = nfc_v_trace_alloc(true);
+    nfc_v_trace_detection(trace, 28, 4, "base-SLIX");
+    for(unsigned i = 0; i < 160; i++)
+        nfc_v_trace_record(trace, nfc_v_trace_start(trace), 0x21, 12, Iso15693_3ErrorTimeout, 0);
+    assert(sd.opens == before);
+    assert(nfc_v_trace_finish(trace, &sd, "data", "verify-failed", 1));
+    assert(strstr(sd.log, "layout=28x4") && strstr(sd.log, "verify-failed verified_blocks=1"));
+    assert(
+        strstr(sd.log, "cmd=21 arg=0C us=16 response=timeout") && strstr(sd.log, "truncated=1"));
+    assert(nfc_v_trace_finish(nfc_v_trace_alloc(true), &sd, "identify", "read-only", 0));
+    assert(strstr(sd.log, "op=identify") && strstr(sd.log, "op=data"));
+    sd.size = 128 * 1024;
+    assert(nfc_v_trace_finish(nfc_v_trace_alloc(true), &sd, "uid", "cancelled", 0));
+    assert(strstr(sd.log, "op=uid") && !strstr(sd.log, "op=data"));
+    sd.fail_write = true;
+    assert(!nfc_v_trace_finish(nfc_v_trace_alloc(true), &sd, "data", "success", 28));
+    check_pass("logging opt-in, results, timing, bounded append, rollover and I/O failure");
+}
+
 #define RUN(f, s, w, v, b) test_transfer(#f, f, 0, SlixWrite##s, w, v, b)
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     activation_tests();
+    storage_tests();
+    RUN(Protected, Preview, 0, 0, -1);
+    RUN(MissingCard, Preview, 0, 0, -1);
+    RUN(ProtectedSource, Success, 2, 2, 255);
     RUN(Nominal, Success, 2, 2, 255);
     RUN(SingleBlock, Success, 1, 1, 255);
     RUN(FullImage, Success, 28, 28, 255);

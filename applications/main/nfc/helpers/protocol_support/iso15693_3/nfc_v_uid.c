@@ -10,6 +10,7 @@
 #define GEN3_MARKER_OFFSET (0x14U * UID_WIDTH)
 
 struct NfcVUidJob {
+    NfcVTrace* trace;
     Iso15693_3Data* before;
     uint8_t requested[ISO15693_3_UID_SIZE];
     NfcVUidStatus state;
@@ -20,12 +21,34 @@ struct NfcVUidJob {
     bool acknowledged;
 };
 
+void nfc_v_uid_set_trace(NfcVUidJob* job, NfcVTrace* trace) {
+    job->trace = trace;
+}
+
+const char* nfc_v_uid_evidence(NfcVUidHint hint) {
+    switch(hint) {
+    case NfcVUidGen1:
+        return "Gen1 size only (low)";
+    case NfcVUidGen2:
+        return "Gen2 size only (low)";
+    case NfcVUidGen3:
+        return "Gen3 marker (high)";
+    default:
+        return "Unknown / unsupported";
+    }
+}
+
 static bool nfc_v_uid_has_data(const Iso15693_3Data* tag) {
     return tag && tag->uid[0] == 0xE0 &&
            (tag->system_info.flags & ISO15693_3_SYSINFO_FLAG_MEMORY) &&
            tag->system_info.block_size == UID_WIDTH && tag->read_state == Iso15693_3ReadComplete &&
            tag->block_data &&
            simple_array_get_count(tag->block_data) == tag->system_info.block_count * UID_WIDTH;
+}
+
+static void nfc_v_uid_reverse(uint8_t wire[8], const uint8_t* uid) {
+    for(size_t i = 0; i < ISO15693_3_UID_SIZE; i++)
+        wire[i] = uid[7 - i];
 }
 
 NfcVUidHint nfc_v_uid_hint(const Iso15693_3Data* tag) {
@@ -35,7 +58,12 @@ NfcVUidHint nfc_v_uid_hint(const Iso15693_3Data* tag) {
         const uint8_t* data = simple_array_cget_data(tag->block_data);
         if(!memcmp(data + GEN3_MARKER_OFFSET, marker, sizeof(marker))) {
             // Contradictory evidence must never pick a different programming family.
-            return tag->system_info.block_count == 80 ? NfcVUidGen3 : NfcVUidUnknown;
+            uint8_t wire[8];
+            nfc_v_uid_reverse(wire, tag->uid);
+            if(tag->system_info.block_count != 80 ||
+               memcmp(data + GEN3_UID_OFFSET, wire, sizeof(wire)))
+                return NfcVUidUnknown;
+            return NfcVUidGen3;
         }
     }
     switch(tag->system_info.block_count) {
@@ -81,10 +109,15 @@ NfcVUidStatus nfc_v_uid_status(const NfcVUidJob* job) {
     return job->state;
 }
 
-bool nfc_v_uid_confirm(NfcVUidJob* job, NfcVUidHint generation) {
+bool nfc_v_uid_confirm(NfcVUidJob* job, NfcVUidHint generation, Storage* storage) {
     if(job->state != NfcVUidReview || atomic_load(&job->cancelled)) return false;
     if(generation == NfcVUidUnknown || generation != nfc_v_uid_hint(job->before)) {
         job->state = NfcVUidUnsafe;
+        return false;
+    }
+    NfcVGuard guard = nfc_v_guard_check(storage, job->before->uid);
+    if(guard != NfcVGuardClear) {
+        job->state = guard == NfcVGuardProtected ? NfcVUidProtected : NfcVUidGuardError;
         return false;
     }
     job->state = NfcVUidArmed;
@@ -100,11 +133,6 @@ static bool nfc_v_uid_complete(const Iso15693_3Data* tag) {
            simple_array_get_count(tag->block_security) == tag->system_info.block_count;
 }
 
-static void nfc_v_uid_reverse(uint8_t wire[8], const uint8_t* uid) {
-    for(size_t i = 0; i < ISO15693_3_UID_SIZE; i++)
-        wire[i] = uid[7 - i];
-}
-
 static NfcVUidStatus nfc_v_uid_preview(NfcVUidJob* job, const Iso15693_3Data* live) {
     if(!nfc_v_uid_complete(live)) return NfcVUidIncomplete;
     if(!memcmp(live->uid, job->requested, sizeof(job->requested))) return NfcVUidIdentical;
@@ -114,13 +142,6 @@ static NfcVUidStatus nfc_v_uid_preview(NfcVUidJob* job, const Iso15693_3Data* li
     const uint8_t* locks = simple_array_cget_data(live->block_security);
     for(size_t i = 0; i < live->system_info.block_count; i++) {
         if(locks[i]) return NfcVUidLocked;
-    }
-    if(generation == NfcVUidGen3) {
-        uint8_t wire[8];
-        nfc_v_uid_reverse(wire, live->uid);
-        const uint8_t* data = simple_array_cget_data(live->block_data);
-        // Refuse to interpret arbitrary occupied user blocks as UID registers.
-        if(memcmp(data + GEN3_UID_OFFSET, wire, sizeof(wire))) return NfcVUidUnsafe;
     }
     iso15693_3_copy(job->before, live);
     return NfcVUidReview;
@@ -134,7 +155,34 @@ static Iso15693_3Error nfc_v_uid_exchange(
     uint32_t wait) {
     bit_buffer_copy_bytes(job->tx, bytes, length);
     bit_buffer_reset(job->rx);
-    return iso15693_3_poller_send_frame(poller, job->tx, job->rx, wait);
+    uint32_t start = nfc_v_trace_start(job->trace);
+    Iso15693_3Error error = iso15693_3_poller_send_frame(poller, job->tx, job->rx, wait);
+    if(job->trace) {
+        uint8_t cmd = bytes[1];
+        // Only log known non-UID argument positions.
+        uint8_t arg = UINT8_MAX;
+        if(cmd == 0xE0)
+            arg = bytes[3];
+        else if(
+            cmd == ISO15693_3_CMD_INVENTORY || cmd == ISO15693_3_CMD_WRITE_BLOCK ||
+            cmd == ISO15693_3_CMD_READ_BLOCK)
+            arg = bytes[2];
+        uint8_t code = 0;
+        Iso15693_3Error response = error;
+        if(error == Iso15693_3ErrorNone) {
+            size_t size = bit_buffer_get_size_bytes(job->rx);
+            if(size == 2 && bit_buffer_get_byte(job->rx, 0) == ISO15693_3_RESP_FLAG_ERROR) {
+                code = bit_buffer_get_byte(job->rx, 1);
+                response = Iso15693_3ErrorCustom;
+            } else if(
+                !size || bit_buffer_get_byte(job->rx, 0) ||
+                (wait == UID_WRITE_WAIT_FC && size != 1)) {
+                response = Iso15693_3ErrorUnexpectedResponse;
+            }
+        }
+        nfc_v_trace_record(job->trace, start, cmd, arg, response, code);
+    }
+    return error;
 }
 
 // Activation accepts optional commands and does not bind the system-info
@@ -268,6 +316,16 @@ static NfcVUidStatus nfc_v_uid_verify(NfcVUidJob* job, const Iso15693_3Data* liv
     return matches ? NfcVUidSuccess : NfcVUidMismatch;
 }
 
+static bool nfc_v_uid_last_inventory(NfcVUidJob* job, Iso15693_3Poller* poller) {
+    uint8_t current[8];
+    uint32_t start = nfc_v_trace_start(job->trace);
+    Iso15693_3Error error = iso15693_3_poller_inventory(poller, current);
+    if(error == Iso15693_3ErrorNone && memcmp(current, job->before->uid, ISO15693_3_UID_SIZE))
+        error = Iso15693_3ErrorUidMismatch;
+    nfc_v_trace_record(job->trace, start, ISO15693_3_CMD_INVENTORY, 0, error, 0);
+    return error == Iso15693_3ErrorNone;
+}
+
 NfcVUidStatus
     nfc_v_uid_process(NfcVUidJob* job, Iso15693_3Poller* poller, const Iso15693_3Data* live) {
     if(job->state == NfcVUidVerify) {
@@ -286,12 +344,9 @@ NfcVUidStatus
         if(!poller || !nfc_v_uid_complete(live) || !iso15693_3_is_equal(job->before, live))
             return job->state;
         NfcVUidHint generation = nfc_v_uid_hint(job->before);
-        uint8_t current[8];
         if(!nfc_v_uid_isolated(job, poller) ||
            (generation == NfcVUidGen1 && !nfc_v_uid_gen1_guard(job, poller)) ||
-           !nfc_v_uid_check_info(job, poller, live) ||
-           iso15693_3_poller_inventory(poller, current) != Iso15693_3ErrorNone ||
-           memcmp(current, job->before->uid, sizeof(current))) {
+           !nfc_v_uid_check_info(job, poller, live) || !nfc_v_uid_last_inventory(job, poller)) {
             job->state = atomic_load(&job->cancelled) ? NfcVUidCancelled : NfcVUidUnsafe;
         } else {
             job->acknowledged = nfc_v_uid_program(job, poller, generation);
