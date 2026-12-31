@@ -12,7 +12,8 @@ void nfc_scene_set_uid_on_enter(void* context) {
     // Setup view
     ByteInput* byte_input = instance->byte_input;
     // ISO 15693 always starts with E0. The protocol setter enforces it too.
-    const bool nfc_v = nfc_device_get_protocol(instance->nfc_device) == NfcProtocolIso15693_3;
+    const NfcProtocol protocol = nfc_device_get_protocol(instance->nfc_device);
+    const bool nfc_v = protocol == NfcProtocolIso15693_3 || protocol == NfcProtocolSlix;
     const size_t prefix_len = nfc_v ? 1 : 0;
     if(nfc_v) nfc_protocol_support_nfc_v_uid_changed(instance);
     byte_input_set_header_text(byte_input, nfc_v ? instance->text_store : "Enter UID in hex");
@@ -33,6 +34,13 @@ bool nfc_scene_set_uid_on_event(void* context, SceneManagerEvent event) {
 
     if(event.type == SceneManagerEventTypeCustom) {
         if(event.event == NfcCustomEventByteInputDone) {
+            const NfcProtocol protocol = nfc_device_get_protocol(instance->nfc_device);
+            if((protocol == NfcProtocolSlix || protocol == NfcProtocolIso15693_3) &&
+               scene_manager_has_previous_scene(instance->scene_manager, NfcSceneSavedMenu)) {
+                // The original device and its shadow stay untouched until a new file exists.
+                scene_manager_next_scene(instance->scene_manager, NfcSceneUidCopy);
+                return true;
+            }
             size_t uid_len = 0;
             nfc_device_get_uid(instance->nfc_device, &uid_len);
             nfc_device_set_uid(instance->nfc_device, instance->byte_input_store, uid_len);

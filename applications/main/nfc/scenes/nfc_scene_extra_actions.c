@@ -6,6 +6,7 @@ enum SubmenuIndex {
     SubmenuIndexMfUltralightCKeys,
     SubmenuIndexMfUltralightUnlock,
     SubmenuIndexSlixUnlock,
+    SubmenuIndexIdentifyNfcV,
 };
 
 void nfc_scene_extra_actions_submenu_callback(void* context, uint32_t index) {
@@ -22,6 +23,12 @@ void nfc_scene_extra_actions_on_enter(void* context) {
         submenu,
         "Read Specific Card Type",
         SubmenuIndexReadCardType,
+        nfc_scene_extra_actions_submenu_callback,
+        instance);
+    submenu_add_item(
+        submenu,
+        "Identify NFC-V tag",
+        SubmenuIndexIdentifyNfcV,
         nfc_scene_extra_actions_submenu_callback,
         instance);
     submenu_add_item(
@@ -58,7 +65,11 @@ bool nfc_scene_extra_actions_on_event(void* context, SceneManagerEvent event) {
     bool consumed = false;
 
     if(event.type == SceneManagerEventTypeCustom) {
-        if(event.event == SubmenuIndexMfClassicKeys) {
+        if(event.event == SubmenuIndexIdentifyNfcV) {
+            scene_manager_set_scene_state(instance->scene_manager, NfcSceneWriteUid, 0);
+            scene_manager_next_scene(instance->scene_manager, NfcSceneWriteUid);
+            consumed = true;
+        } else if(event.event == SubmenuIndexMfClassicKeys) {
             scene_manager_next_scene(instance->scene_manager, NfcSceneMfClassicKeys);
             consumed = true;
         } else if(event.event == SubmenuIndexMfUltralightCKeys) {

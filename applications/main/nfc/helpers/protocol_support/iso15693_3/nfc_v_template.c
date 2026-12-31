@@ -3,11 +3,23 @@
 #include <nfc/protocols/slix/slix.h>
 #include <string.h>
 
-bool nfc_v_uid_has_slix_prefix(const uint8_t uid[ISO15693_3_UID_SIZE]) {
+static SlixType nfc_v_uid_type(const uint8_t* uid) {
+    if(uid[0] != 0xE0) return SlixTypeUnknown;
     Iso15693_3Data iso = {};
     memcpy(iso.uid, uid, sizeof(iso.uid));
     const SlixData candidate = {.iso15693_3_data = &iso};
-    return uid[0] == 0xE0 && slix_get_type(&candidate) == SlixTypeSlix;
+    return slix_get_type(&candidate);
+}
+
+bool nfc_v_uid_has_slix_prefix(const uint8_t uid[ISO15693_3_UID_SIZE]) {
+    return nfc_v_uid_type(uid) == SlixTypeSlix;
+}
+
+bool nfc_v_uid_keep_slix(const uint8_t* original, const uint8_t* edited) {
+    const SlixType type = nfc_v_uid_type(original);
+    // SLIX2 signatures are tied to the original identifier.
+    if(type == SlixTypeSlix2 && memcmp(original, edited, ISO15693_3_UID_SIZE)) return false;
+    return type < SlixTypeCount && type == nfc_v_uid_type(edited);
 }
 
 Iso15693_3Data* nfc_v_template_alloc(void) {

@@ -95,6 +95,18 @@ static void test_slix_uid_prefix(void) {
         assert(nfc_v_uid_has_slix_prefix(candidate));
     }
     ok("base SLIX UID indicator agrees with all 256 fourth-byte values");
+    const uint8_t edited[] = {0xE0, 4, 1, 0x57, 0xDE, 0xAD, 0xBE, 0xEF};
+    const uint8_t other[] = {0xE0, 4, 0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE};
+    const uint8_t slix2[] = {0xE0, 4, 1, 0x08, 0, 0, 0, 1};
+    assert(nfc_v_uid_keep_slix(uid, edited));
+    assert(!nfc_v_uid_keep_slix(uid, other));
+    assert(!nfc_v_uid_keep_slix(uid, slix2));
+    uint8_t slix2_edited[8];
+    memcpy(slix2_edited, slix2, sizeof(slix2_edited));
+    slix2_edited[7]++;
+    assert(!nfc_v_uid_keep_slix(slix2, slix2_edited));
+    assert(!nfc_v_uid_keep_slix(other, other));
+    ok("saved UID copy keeps compatible SLIX metadata and rejects a subtype change");
 }
 
 static void test_vanity_preview(void) {
@@ -201,6 +213,22 @@ int main(int argc, char** argv) {
         slix_writer_is_supported(data));
     flipper_format_free(ff);
     ok("synthetic .nfc fixture recognised as legacy");
+    SlixData* edited = slix_alloc();
+    slix_copy(edited, data);
+    const uint8_t replacement[] = {0xE0, 4, 1, 0x10, 0xDE, 0xAD, 0xBE, 0xEF};
+    assert(slix_set_uid(edited, replacement, sizeof(replacement)));
+    assert(!memcmp(d->uid, uid, 8));
+    assert(!memcmp(edited->iso15693_3_data->uid, replacement, 8));
+    ff = flipper_format_string_alloc();
+    assert(slix_save(edited, ff) && flipper_format_rewind(ff));
+    SlixData* reloaded = slix_alloc();
+    assert(slix_set_uid(reloaded, replacement, sizeof(replacement)));
+    assert(slix_load(reloaded, ff, 4) && slix_is_equal(reloaded, edited));
+    assert(reloaded->iso15693_3_data->read_state == d->read_state);
+    flipper_format_free(ff);
+    slix_free(reloaded);
+    slix_free(edited);
+    ok("edited SLIX copy reloads without altering the source or inventing read history");
     // One byte has an extra digit but the block count and token count still match.
     char* first_byte = strstr(text, "Data Content: 00");
     assert(first_byte && n + 1 < sizeof(text));

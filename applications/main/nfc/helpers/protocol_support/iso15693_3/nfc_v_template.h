@@ -10,6 +10,9 @@ Iso15693_3Data* nfc_v_template_alloc(void);
 /** Check only the UID pattern used by the base SLIX detector. Does not check geometry. */
 bool nfc_v_uid_has_slix_prefix(const uint8_t uid[ISO15693_3_UID_SIZE]);
 
+/** Keep SLIX metadata only when the loader will interpret both UIDs the same way. */
+bool nfc_v_uid_keep_slix(const uint8_t* original, const uint8_t* edited);
+
 typedef enum {
     NfcVVanityReady,
     NfcVVanityWrongSize,

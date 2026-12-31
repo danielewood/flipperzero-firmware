@@ -408,10 +408,11 @@ static void nfc_protocol_support_scene_saved_menu_on_enter(NfcApp* instance) {
             instance);
     }
 
+    const bool nfc_v = protocol == NfcProtocolIso15693_3 || protocol == NfcProtocolSlix;
     if(nfc_protocol_support_has_feature(protocol, NfcProtocolFeatureEditUid)) {
         submenu_add_item(
             submenu,
-            "Edit UID",
+            nfc_v ? "Edit saved UID" : "Edit UID",
             SubmenuIndexCommonEdit,
             nfc_protocol_support_common_submenu_callback,
             instance);
@@ -419,6 +420,15 @@ static void nfc_protocol_support_scene_saved_menu_on_enter(NfcApp* instance) {
 
     // Protocol-dependent menu items
     nfc_protocol_support[protocol]->scene_saved_menu.on_enter(instance);
+
+    if(nfc_v) {
+        submenu_add_item(
+            submenu,
+            "Write UID",
+            SubmenuIndexCommonWriteUid,
+            nfc_protocol_support_common_submenu_callback,
+            instance);
+    }
 
     // Trailer submenu items
     if(nfc_has_shadow_file(instance)) {
@@ -466,6 +476,13 @@ static bool
         if(event.event == SubmenuIndexCommonRestore) {
             scene_manager_next_scene(instance->scene_manager, NfcSceneRestoreOriginalConfirm);
             consumed = true;
+        } else if(event.event == SubmenuIndexCommonWriteUid) {
+            const NfcProtocol protocol = nfc_device_get_protocol(instance->nfc_device);
+            if(protocol == NfcProtocolIso15693_3 || protocol == NfcProtocolSlix) {
+                scene_manager_set_scene_state(instance->scene_manager, NfcSceneWriteUid, 1);
+                scene_manager_next_scene(instance->scene_manager, NfcSceneWriteUid);
+                consumed = true;
+            }
         } else if(event.event == SubmenuIndexCommonInfo) {
             scene_manager_next_scene(instance->scene_manager, NfcSceneSupportedCard);
             consumed = true;

@@ -109,10 +109,6 @@ static void nfc_scene_emulate_on_enter_iso15693_3(NfcApp* instance) {
         instance->listener, nfc_scene_emulate_listener_callback_iso15693_3, instance);
 }
 
-static void nfc_scene_saved_menu_on_enter_iso15693_3(NfcApp* instance) {
-    submenu_change_item_label(instance->submenu, SubmenuIndexCommonEdit, "Edit saved UID");
-}
-
 const NfcProtocolSupportBase nfc_protocol_support_iso15693_3 = {
     .features = NfcProtocolFeatureEmulateFull | NfcProtocolFeatureEditUid |
                 NfcProtocolFeatureMoreInfo,
@@ -144,7 +140,7 @@ const NfcProtocolSupportBase nfc_protocol_support_iso15693_3 = {
         },
     .scene_saved_menu =
         {
-            .on_enter = nfc_scene_saved_menu_on_enter_iso15693_3,
+            .on_enter = nfc_protocol_support_common_on_enter_empty,
             .on_event = nfc_protocol_support_common_on_event_empty,
         },
     .scene_save_name =

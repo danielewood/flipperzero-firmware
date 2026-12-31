@@ -118,7 +118,7 @@ static void nfc_scene_menu_on_enter_slix(NfcApp* instance) {
 
 const NfcProtocolSupportBase nfc_protocol_support_slix = {
     .features = NfcProtocolFeatureEmulateFull | NfcProtocolFeatureMoreInfo |
-                NfcProtocolFeatureWrite,
+                NfcProtocolFeatureWrite | NfcProtocolFeatureEditUid,
 
     .scene_info =
         {

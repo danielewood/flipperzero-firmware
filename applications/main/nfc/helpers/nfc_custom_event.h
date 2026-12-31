@@ -36,4 +36,7 @@ typedef enum {
     NfcCustomEventSlixVerifying,
     NfcCustomEventSlixWriteDone,
     NfcCustomEventSlixWriteConfirm,
+    NfcCustomEventUidRead,
+    NfcCustomEventUidKnown,
+    NfcCustomEventUidHold,
 } NfcCustomEvent;

@@ -59,6 +59,8 @@ ADD_SCENE(nfc, mf_ultralight_c_keys_warn_duplicate, MfUltralightCKeysWarnDuplica
 
 ADD_SCENE(nfc, set_type, SetType)
 ADD_SCENE(nfc, vanity, Vanity)
+ADD_SCENE(nfc, uid_copy, UidCopy)
+ADD_SCENE(nfc, write_uid, WriteUid)
 ADD_SCENE(nfc, set_sak, SetSak)
 ADD_SCENE(nfc, set_atqa, SetAtqa)
 ADD_SCENE(nfc, set_uid, SetUid)

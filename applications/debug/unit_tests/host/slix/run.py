@@ -72,8 +72,7 @@ if __name__ == "__main__":
             SLIX / "slix_writer.c",
             SLIX / "slix_write_plan.c",
         ]
-        run(
-            Path(tmp) / "writer",
+        transport = [
             *flags,
             *shared,
             LIB / "toolbox/bit_buffer.c",
@@ -81,7 +80,15 @@ if __name__ == "__main__":
             ISO / "iso15693_3_i.c",
             ISO / "iso15693_3_poller.c",
             ISO / "iso15693_3_poller_i.c",
-            "test_writer.c",
+        ]
+        run(Path(tmp) / "writer", *transport, "test_writer.c")
+        run(
+            Path(tmp) / "uid",
+            *transport,
+            "-I",
+            NFC_V_APP,
+            NFC_V_APP / "nfc_v_uid.c",
+            "test_uid.c",
         )
         run(
             Path(tmp) / "files",
