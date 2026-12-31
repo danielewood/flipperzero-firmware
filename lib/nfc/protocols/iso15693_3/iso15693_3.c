@@ -104,8 +104,8 @@ static inline bool iso15693_3_load_security_legacy(Iso15693_3Data* data, Flipper
 
         // The rest are block security
         memcpy(
-            &legacy_data[1],
             simple_array_get_data(data->block_security),
+            &legacy_data[1],
             simple_array_get_count(data->block_security));
 
         loaded = true;
