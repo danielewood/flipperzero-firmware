@@ -176,6 +176,28 @@ Iso15693_3Error
     return ret;
 }
 
+Iso15693_3Error iso15693_3_write_block_response_parse(uint8_t* tag_error, const BitBuffer* buf) {
+    furi_assert(tag_error);
+    furi_assert(buf);
+
+    *tag_error = 0;
+    const size_t bits = bit_buffer_get_size(buf);
+    if(bits == 8 && bit_buffer_get_byte(buf, 0) == ISO15693_3_RESP_FLAG_NONE) {
+        return Iso15693_3ErrorNone;
+    }
+
+    if(bits == 16 && bit_buffer_get_byte(buf, 0) == ISO15693_3_RESP_FLAG_ERROR &&
+       bit_buffer_get_byte(buf, 1) != 0) {
+        Iso15693_3Error error;
+        if(iso15693_3_error_response_parse(&error, buf)) {
+            *tag_error = bit_buffer_get_byte(buf, 1);
+            return error;
+        }
+    }
+
+    return Iso15693_3ErrorUnexpectedResponse;
+}
+
 Iso15693_3Error iso15693_3_get_block_security_response_parse(
     uint8_t* data,
     uint16_t block_count,

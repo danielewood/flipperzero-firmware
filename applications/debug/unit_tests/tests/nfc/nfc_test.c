@@ -27,6 +27,7 @@
 #include <nfc/nfc.h>
 
 #include "../test.h" // IWYU pragma: keep
+#include "slix_write_test.h"
 
 #define TAG "NfcTest"
 
@@ -1066,6 +1067,7 @@ MU_TEST_SUITE(nfc) {
     MU_RUN_TEST(slix_set_password_default_cap_correct_pass);
     MU_RUN_TEST(slix_set_password_default_cap_incorrect_pass);
     MU_RUN_TEST(slix_set_password_access_all_passwords_cap);
+    run_slix_write_tests();
 
     nfc_test_free();
 }

@@ -1,0 +1,16 @@
+Filetype: Flipper NFC device
+Version: 4
+# Base ICODE SLIX test fixture with a synthetic UID.
+Device type: SLIX
+UID: E0 04 01 10 11 22 33 44
+DSFID: 00
+AFI: 00
+IC Reference: 01
+Lock DSFID: false
+Lock AFI: false
+Block Count: 28
+Block Size: 04
+Data Content: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+Security Status: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+Capabilities: Default
+Lock EAS: false

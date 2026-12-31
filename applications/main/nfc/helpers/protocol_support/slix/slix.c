@@ -1,5 +1,6 @@
 #include "slix.h"
 #include "slix_render.h"
+#include "slix_write.h"
 
 #include <nfc/protocols/slix/slix_poller.h>
 #include <nfc/protocols/slix/slix_listener.h>
@@ -106,8 +107,16 @@ static void nfc_scene_emulate_on_enter_slix(NfcApp* instance) {
     nfc_listener_start(instance->listener, nfc_scene_emulate_listener_callback_slix, instance);
 }
 
+static void nfc_scene_menu_on_enter_slix(NfcApp* instance) {
+    const SlixData* source = nfc_device_get_data(instance->nfc_device, NfcProtocolSlix);
+    if(!slix_writer_is_supported(source)) {
+        submenu_remove_item(instance->submenu, SubmenuIndexCommonWrite);
+    }
+}
+
 const NfcProtocolSupportBase nfc_protocol_support_slix = {
-    .features = NfcProtocolFeatureEmulateFull | NfcProtocolFeatureMoreInfo,
+    .features = NfcProtocolFeatureEmulateFull | NfcProtocolFeatureMoreInfo |
+                NfcProtocolFeatureWrite,
 
     .scene_info =
         {
@@ -126,7 +135,7 @@ const NfcProtocolSupportBase nfc_protocol_support_slix = {
         },
     .scene_read_menu =
         {
-            .on_enter = nfc_protocol_support_common_on_enter_empty,
+            .on_enter = nfc_scene_menu_on_enter_slix,
             .on_event = nfc_protocol_support_common_on_event_empty,
         },
     .scene_read_success =
@@ -136,7 +145,7 @@ const NfcProtocolSupportBase nfc_protocol_support_slix = {
         },
     .scene_saved_menu =
         {
-            .on_enter = nfc_protocol_support_common_on_enter_empty,
+            .on_enter = nfc_scene_menu_on_enter_slix,
             .on_event = nfc_protocol_support_common_on_event_empty,
         },
     .scene_save_name =
@@ -151,7 +160,9 @@ const NfcProtocolSupportBase nfc_protocol_support_slix = {
         },
     .scene_write =
         {
-            .on_enter = nfc_protocol_support_common_on_enter_empty,
-            .on_event = nfc_protocol_support_common_on_event_empty,
+            .on_enter = nfc_scene_write_on_enter_slix,
+            .on_event = nfc_scene_write_on_event_slix,
+            .on_exit = nfc_scene_write_on_exit_slix,
+            .custom_view = true,
         },
 };

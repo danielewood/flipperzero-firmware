@@ -60,6 +60,11 @@ Iso15693_3Error iso15693_3_poller_send_frame(
             break;
         }
 
+        if(bit_buffer_get_size(instance->rx_buffer) % BITS_IN_BYTE) {
+            ret = Iso15693_3ErrorUnexpectedResponse;
+            break;
+        }
+
         if(!iso13239_crc_check(Iso13239CrcTypeDefault, instance->rx_buffer)) {
             ret = Iso15693_3ErrorWrongCrc;
             break;
@@ -116,6 +121,9 @@ Iso15693_3Error iso15693_3_poller_activate(Iso15693_3Poller* instance, Iso15693_
                 break;
             }
 
+            // Optional command failures may be filtered. Record only actual successes.
+            data->read_state = Iso15693_3ReadComplete;
+
             // Get block security status: Optional command
             ret = iso15693_3_poller_get_blocks_security(
                 instance, simple_array_get_data(data->block_security), system_info->block_count);
@@ -123,6 +131,7 @@ Iso15693_3Error iso15693_3_poller_activate(Iso15693_3Poller* instance, Iso15693_
                 ret = iso15693_3_poller_filter_error(ret);
                 break;
             }
+            data->security_complete = true;
         }
     } while(false);
 
@@ -275,4 +284,127 @@ Iso15693_3Error iso15693_3_poller_get_blocks_security(
     }
 
     return ret;
+}
+
+static void iso15693_3_poller_prepare_addressed(
+    Iso15693_3Poller* instance,
+    const Iso15693_3Data* target,
+    uint8_t command) {
+    bit_buffer_reset(instance->tx_buffer);
+    bit_buffer_reset(instance->rx_buffer);
+
+    bit_buffer_append_byte(
+        instance->tx_buffer, ISO15693_3_REQ_FLAG_DATA_RATE_HI | ISO15693_3_REQ_FLAG_T4_ADDRESSED);
+    bit_buffer_append_byte(instance->tx_buffer, command);
+    iso15693_3_append_uid(target, instance->tx_buffer);
+}
+
+static Iso15693_3Error iso15693_3_poller_receive_addressed(Iso15693_3Poller* instance) {
+    Iso15693_3Error error = iso15693_3_poller_send_frame(
+        instance, instance->tx_buffer, instance->rx_buffer, ISO15693_3_FDT_POLL_FC);
+    if(error != Iso15693_3ErrorNone) return error;
+
+    if(iso15693_3_error_response_parse(&error, instance->rx_buffer)) return error;
+    if(bit_buffer_get_byte(instance->rx_buffer, 0) != ISO15693_3_RESP_FLAG_NONE) {
+        return Iso15693_3ErrorUnexpectedResponse;
+    }
+    return Iso15693_3ErrorNone;
+}
+
+static bool iso15693_3_poller_valid_geometry(const Iso15693_3Data* target) {
+    const Iso15693_3SystemInfo* info = &target->system_info;
+    return (info->flags & ISO15693_3_SYSINFO_FLAG_MEMORY) && info->block_count > 0 &&
+           info->block_count <= 256U && info->block_size > 0 && info->block_size <= 32U;
+}
+
+Iso15693_3Error iso15693_3_poller_get_system_info_addressed(
+    Iso15693_3Poller* instance,
+    const Iso15693_3Data* target,
+    Iso15693_3SystemInfo* info) {
+    furi_assert(instance);
+    furi_assert(target);
+    furi_assert(info);
+
+    iso15693_3_poller_prepare_addressed(instance, target, ISO15693_3_CMD_GET_SYS_INFO);
+    Iso15693_3Error error = iso15693_3_poller_receive_addressed(instance);
+    if(error != Iso15693_3ErrorNone) return error;
+
+    Iso15693_3SystemInfo received = {};
+    error = iso15693_3_system_info_response_parse(&received, instance->rx_buffer);
+    if(error != Iso15693_3ErrorNone) return error;
+
+    // The parser validated the response layout. UID follows flags and information flags.
+    const uint8_t* uid = bit_buffer_get_data(instance->rx_buffer) + 2;
+    if(!iso15693_3_is_equal_uid(target, uid)) return Iso15693_3ErrorUidMismatch;
+    if(!(received.flags & ISO15693_3_SYSINFO_FLAG_MEMORY)) {
+        return Iso15693_3ErrorUnexpectedResponse;
+    }
+    *info = received;
+    return Iso15693_3ErrorNone;
+}
+
+Iso15693_3Error iso15693_3_poller_read_block_addressed(
+    Iso15693_3Poller* instance,
+    const Iso15693_3Data* target,
+    uint16_t index,
+    uint8_t* data,
+    size_t size) {
+    furi_assert(instance);
+    furi_assert(target);
+    if(!data || !iso15693_3_poller_valid_geometry(target) ||
+       index >= target->system_info.block_count || size != target->system_info.block_size) {
+        return Iso15693_3ErrorFormat;
+    }
+
+    iso15693_3_poller_prepare_addressed(instance, target, ISO15693_3_CMD_READ_BLOCK);
+    bit_buffer_append_byte(instance->tx_buffer, (uint8_t)index);
+    Iso15693_3Error error = iso15693_3_poller_receive_addressed(instance);
+    if(error != Iso15693_3ErrorNone) return error;
+    return iso15693_3_read_block_response_parse(data, (uint8_t)size, instance->rx_buffer);
+}
+
+Iso15693_3Error iso15693_3_poller_get_blocks_security_addressed(
+    Iso15693_3Poller* instance,
+    const Iso15693_3Data* target,
+    uint8_t* status,
+    size_t count) {
+    furi_assert(instance);
+    furi_assert(target);
+    if(!status || !iso15693_3_poller_valid_geometry(target) || count == 0 ||
+       count > target->system_info.block_count || count > ISO15693_3_POLLER_NUM_BLOCKS_PER_QUERY) {
+        return Iso15693_3ErrorFormat;
+    }
+
+    iso15693_3_poller_prepare_addressed(instance, target, ISO15693_3_CMD_GET_BLOCKS_SECURITY);
+    bit_buffer_append_byte(instance->tx_buffer, 0);
+    bit_buffer_append_byte(instance->tx_buffer, (uint8_t)(count - 1));
+    Iso15693_3Error error = iso15693_3_poller_receive_addressed(instance);
+    if(error != Iso15693_3ErrorNone) return error;
+    return iso15693_3_get_block_security_response_parse(
+        status, (uint16_t)count, instance->rx_buffer);
+}
+
+Iso15693_3Error iso15693_3_poller_write_block_addressed(
+    Iso15693_3Poller* instance,
+    const Iso15693_3Data* target,
+    uint16_t index,
+    const uint8_t* data,
+    size_t size,
+    uint8_t* tag_error) {
+    furi_assert(instance);
+    furi_assert(target);
+    furi_assert(tag_error);
+    *tag_error = 0;
+    if(!data || !iso15693_3_poller_valid_geometry(target) ||
+       index >= target->system_info.block_count || size != target->system_info.block_size) {
+        return Iso15693_3ErrorFormat;
+    }
+
+    iso15693_3_poller_prepare_addressed(instance, target, ISO15693_3_CMD_WRITE_BLOCK);
+    bit_buffer_append_byte(instance->tx_buffer, (uint8_t)index);
+    bit_buffer_append_bytes(instance->tx_buffer, data, size);
+    Iso15693_3Error error = iso15693_3_poller_send_frame(
+        instance, instance->tx_buffer, instance->rx_buffer, ISO15693_3_POLLER_WRITE_FWT_FC);
+    if(error != Iso15693_3ErrorNone) return error;
+    return iso15693_3_write_block_response_parse(tag_error, instance->rx_buffer);
 }

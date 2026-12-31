@@ -114,12 +114,21 @@ typedef struct {
     Iso15693_3LockBits lock_bits;
 } Iso15693_3Settings;
 
+/** Origin of the memory bytes. An allocated buffer may contain a partial read. */
+typedef enum {
+    Iso15693_3ReadIncomplete = 0,
+    Iso15693_3ReadComplete,
+    Iso15693_3ReadLegacy, /**< Exact-sized saved image without a completion record. */
+} Iso15693_3ReadState;
+
 typedef struct {
     uint8_t uid[ISO15693_3_UID_SIZE];
     Iso15693_3SystemInfo system_info;
     Iso15693_3Settings settings;
     SimpleArray* block_data;
     SimpleArray* block_security;
+    Iso15693_3ReadState read_state;
+    bool security_complete; /**< All security bytes were read at capture time. */
 } Iso15693_3Data;
 
 Iso15693_3Data* iso15693_3_alloc(void);

@@ -24,6 +24,25 @@ Version differences:
 3. MSB ATQA (current version)
 4. Replace UID device type with ISO14443-3A
 
+## ISO15693-3 and SLIX user memory
+
+For an image with memory, `Block Count` is decimal and `Block Size` is one hex byte.
+`Data Content` contains exactly their product in bytes, written as pairs of hex
+digits. `Security Status` contains one byte per block. Legacy files without
+separate `Lock DSFID` and `Lock AFI` fields prefix the status bytes with one
+additional byte containing those bits.
+
+Two optional version 4 fields follow the memory and status lines.
+
+| Field | Meaning |
+| --- | --- |
+| `Read Complete` | True if all user blocks were read successfully. False prevents using the image as a write source. An absent field means the original read history is unknown. |
+| `Security Complete` | True if all block security bytes were read successfully. An absent field means the lock map is unverified. |
+
+Re-saving an image with unknown read history keeps `Read Complete` absent. These
+fields describe the capture. The [SLIX writer](../SlixWrite.md) always obtains
+destination permissions from the tag.
+
 ## ISO14443-3A
 
     Filetype: Flipper NFC device

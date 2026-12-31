@@ -287,6 +287,7 @@ bool flipper_format_stream_write_value_line(Stream* stream, FlipperStreamWriteDa
                     const char* data = write_data->data;
                     furi_string_printf(value, "%s", data);
                 }; break;
+                case FlipperStreamValueHexExact:
                 case FlipperStreamValueHex: {
                     const uint8_t* data = write_data->data;
                     furi_string_printf(value, "%02X", data[i]);
@@ -370,8 +371,11 @@ bool flipper_format_stream_read_value_line(
                     int scan_values = 0;
 
                     switch(type) {
+                    case FlipperStreamValueHexExact:
                     case FlipperStreamValueHex: {
                         uint8_t* data = _data;
+                        if(type == FlipperStreamValueHexExact && furi_string_size(value) != 2)
+                            break;
                         if(furi_string_size(value) >= 2) {
                             // sscanf "%02X" does not work here
                             if(hex_char_to_uint8(

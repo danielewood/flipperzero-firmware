@@ -3,6 +3,7 @@
 #include "slix.h"
 
 #include <nfc/nfc_poller.h>
+#include <nfc/protocols/iso15693_3/iso15693_3_poller.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -12,6 +13,60 @@ extern "C" {
  * @brief SlixPoller opaque type definition.
  */
 typedef struct SlixPoller SlixPoller;
+
+/** One user-memory transfer. Owns the source bytes and confirmation snapshot. */
+typedef struct SlixWriter SlixWriter;
+
+typedef enum {
+    SlixWriteSearching,
+    SlixWriteScanning,
+    SlixWritePreview,
+    SlixWriteWriting,
+    SlixWriteVerifying,
+    SlixWriteIdentical,
+    SlixWriteSuccess,
+    SlixWriteWrongTag,
+    SlixWriteChanged,
+    SlixWriteLocked,
+    SlixWriteReadFailed,
+    SlixWriteFailed,
+    SlixWriteVerifyFailed,
+} SlixWriteStatus;
+
+typedef struct {
+    uint8_t uid[ISO15693_3_UID_SIZE]; /**< Destination UID in display order. */
+    uint8_t total; /**< Number of different blocks in the preview. */
+    uint8_t verified; /**< Changed blocks verified by immediate readback. */
+    uint8_t block; /**< Zero-based block index, or UINT8_MAX when inapplicable. */
+    uint8_t tag_error; /**< Explicit ISO write error, or zero when unavailable. */
+    bool legacy; /**< Warn that the source file lacks read history before confirming. */
+} SlixWriteProgress;
+
+/** Check whether this source can be offered for preview. */
+bool slix_writer_is_supported(const SlixData* source);
+
+/** Copy the source and start in read-only preview mode. Returns NULL for invalid sources. */
+SlixWriter* slix_writer_alloc(const SlixData* source);
+
+/** Free a transfer after stopping its poller. Retry requires a new transfer. */
+void slix_writer_free(SlixWriter* writer);
+
+/** Accept the current preview after explicit confirmation with the poller stopped.
+ * Start a new SLIX poller with the same writer to revalidate before writing.
+ * Calls outside SlixWritePreview have no effect.
+ */
+void slix_writer_confirm(SlixWriter* writer);
+
+/** Advance once inside an nfc_poller_start_ex callback for NfcProtocolSlix.
+ * Pass the poller and parent event from that callback. Continue polling only for
+ * Searching, Scanning, Writing and Verifying. Stop on Preview or any final result.
+ * The progress output is a copy and does not retain pointers to the poller.
+ */
+SlixWriteStatus slix_writer_step(
+    SlixWriter* writer,
+    SlixPoller* poller,
+    const Iso15693_3PollerEvent* event,
+    SlixWriteProgress* progress);
 
 /**
  * @brief Enumeration of possible Slix poller event types.

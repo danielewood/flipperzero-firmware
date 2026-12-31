@@ -35,6 +35,16 @@ typedef struct {
     NfcProtocolSupportOnEvent on_event; /**< Pointer to the on_event() function. */
 } NfcProtocolSupportSceneBase;
 
+/** Interactive writers manage their own views and events, including confirmation.
+ * The common scene always stops the poller before calling the optional exit handler.
+ */
+typedef struct {
+    NfcProtocolSupportOnEnter on_enter;
+    NfcProtocolSupportOnEvent on_event;
+    void (*on_exit)(NfcApp* instance);
+    bool custom_view;
+} NfcProtocolSupportWriteScene;
+
 /**
  * @brief Abstract protocol support interface.
  */
@@ -122,5 +132,5 @@ typedef struct {
      * It is responsible for creating a poller, handling its events and
      * displaying short captions for what is happening.
      */
-    NfcProtocolSupportSceneBase scene_write;
+    NfcProtocolSupportWriteScene scene_write;
 } NfcProtocolSupportBase;

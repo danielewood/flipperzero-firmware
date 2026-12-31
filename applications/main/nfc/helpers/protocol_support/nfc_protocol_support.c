@@ -829,13 +829,20 @@ static void nfc_protocol_support_scene_write_on_enter(NfcApp* instance) {
     const NfcProtocol protocol = nfc_device_get_protocol(instance->nfc_device);
 
     // instance->poller is allocated in the respective on_enter() handler
-    nfc_protocol_support[protocol]->scene_write.on_enter(instance);
+    const NfcProtocolSupportWriteScene* scene = &nfc_protocol_support[protocol]->scene_write;
+    scene->on_enter(instance);
 
-    nfc_protocol_support_scene_write_setup_view(instance);
-    nfc_blink_emulate_start(instance);
+    if(!scene->custom_view) {
+        nfc_protocol_support_scene_write_setup_view(instance);
+        nfc_blink_emulate_start(instance);
+    }
 }
 
 static bool nfc_protocol_support_scene_write_on_event(NfcApp* instance, SceneManagerEvent event) {
+    const NfcProtocol protocol = nfc_device_get_protocol(instance->nfc_device);
+    const NfcProtocolSupportWriteScene* scene = &nfc_protocol_support[protocol]->scene_write;
+    if(scene->custom_view) return scene->on_event(instance, event);
+
     bool consumed = false;
 
     if(event.type == SceneManagerEventTypeCustom) {
@@ -894,7 +901,12 @@ static void nfc_protocol_support_scene_write_on_exit(NfcApp* instance) {
     if(instance->poller) {
         nfc_poller_stop(instance->poller);
         nfc_poller_free(instance->poller);
+        instance->poller = NULL;
     }
+
+    const NfcProtocol protocol = nfc_device_get_protocol(instance->nfc_device);
+    const NfcProtocolSupportWriteScene* scene = &nfc_protocol_support[protocol]->scene_write;
+    if(scene->on_exit) scene->on_exit(instance);
 
     // Clear view
     popup_reset(instance->popup);

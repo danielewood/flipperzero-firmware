@@ -16,6 +16,7 @@ typedef enum {
     FlipperStreamValueUint32,
     FlipperStreamValueHexUint64,
     FlipperStreamValueBool,
+    FlipperStreamValueHexExact, /**< Require exactly two hex digits for each byte. */
 } FlipperStreamValue;
 
 typedef struct {

@@ -31,4 +31,9 @@ typedef enum {
     NfcCustomEventPollerFailure,
 
     NfcCustomEventListenerUpdate,
+
+    NfcCustomEventSlixWriting,
+    NfcCustomEventSlixVerifying,
+    NfcCustomEventSlixWriteDone,
+    NfcCustomEventSlixWriteConfirm,
 } NfcCustomEvent;

@@ -1,6 +1,8 @@
 #include "iso15693_3.h"
 #include "iso15693_3_device_defs.h"
 
+#include <flipper_format/flipper_format_i.h>
+#include <flipper_format/flipper_format_stream.h>
 #include <nfc/nfc_common.h>
 
 #define ISO15693_3_PROTOCOL_NAME        "ISO15693-3"
@@ -10,15 +12,17 @@
 #define ISO15693_3_LOCK_DSFID_LEGACY (1U << 0)
 #define ISO15693_3_LOCK_AFI_LEGACY   (1U << 1)
 
-#define ISO15693_3_DSFID_KEY           "DSFID"
-#define ISO15693_3_AFI_KEY             "AFI"
-#define ISO15693_3_IC_REF_KEY          "IC Reference"
-#define ISO15693_3_BLOCK_COUNT_KEY     "Block Count"
-#define ISO15693_3_BLOCK_SIZE_KEY      "Block Size"
-#define ISO15693_3_DATA_CONTENT_KEY    "Data Content"
-#define ISO15693_3_LOCK_DSFID_KEY      "Lock DSFID"
-#define ISO15693_3_LOCK_AFI_KEY        "Lock AFI"
-#define ISO15693_3_SECURITY_STATUS_KEY "Security Status"
+#define ISO15693_3_DSFID_KEY             "DSFID"
+#define ISO15693_3_AFI_KEY               "AFI"
+#define ISO15693_3_IC_REF_KEY            "IC Reference"
+#define ISO15693_3_BLOCK_COUNT_KEY       "Block Count"
+#define ISO15693_3_BLOCK_SIZE_KEY        "Block Size"
+#define ISO15693_3_DATA_CONTENT_KEY      "Data Content"
+#define ISO15693_3_LOCK_DSFID_KEY        "Lock DSFID"
+#define ISO15693_3_LOCK_AFI_KEY          "Lock AFI"
+#define ISO15693_3_SECURITY_STATUS_KEY   "Security Status"
+#define ISO15693_3_READ_COMPLETE_KEY     "Read Complete"
+#define ISO15693_3_SECURITY_COMPLETE_KEY "Security Complete"
 
 const NfcDeviceBase nfc_device_iso15693_3 = {
     .protocol_name = ISO15693_3_PROTOCOL_NAME,
@@ -41,6 +45,8 @@ Iso15693_3Data* iso15693_3_alloc(void) {
 
     data->block_data = simple_array_alloc(&simple_array_config_uint8_t);
     data->block_security = simple_array_alloc(&simple_array_config_uint8_t);
+    data->read_state = Iso15693_3ReadIncomplete;
+    data->security_complete = false;
 
     return data;
 }
@@ -53,15 +59,21 @@ void iso15693_3_free(Iso15693_3Data* data) {
     free(data);
 }
 
+static void iso15693_3_reset_memory(Iso15693_3Data* data) {
+    memset(&data->system_info, 0, sizeof(Iso15693_3SystemInfo));
+    memset(&data->settings, 0, sizeof(Iso15693_3Settings));
+    data->read_state = Iso15693_3ReadIncomplete;
+    data->security_complete = false;
+
+    simple_array_reset(data->block_data);
+    simple_array_reset(data->block_security);
+}
+
 void iso15693_3_reset(Iso15693_3Data* data) {
     furi_check(data);
 
     memset(data->uid, 0, ISO15693_3_UID_SIZE);
-    memset(&data->system_info, 0, sizeof(Iso15693_3SystemInfo));
-    memset(&data->settings, 0, sizeof(Iso15693_3Settings));
-
-    simple_array_reset(data->block_data);
-    simple_array_reset(data->block_security);
+    iso15693_3_reset_memory(data);
 }
 
 void iso15693_3_copy(Iso15693_3Data* data, const Iso15693_3Data* other) {
@@ -72,6 +84,8 @@ void iso15693_3_copy(Iso15693_3Data* data, const Iso15693_3Data* other) {
 
     data->system_info = other->system_info;
     data->settings = other->settings;
+    data->read_state = other->read_state;
+    data->security_complete = other->security_complete;
 
     simple_array_copy(data->block_data, other->block_data);
     simple_array_copy(data->block_security, other->block_security);
@@ -142,6 +156,8 @@ bool iso15693_3_load(Iso15693_3Data* data, FlipperFormat* ff, uint32_t version) 
     furi_check(ff);
     UNUSED(version);
 
+    // The device loader has already assigned the UID.
+    iso15693_3_reset_memory(data);
     bool loaded = false;
 
     do {
@@ -177,31 +193,56 @@ bool iso15693_3_load(Iso15693_3Data* data, FlipperFormat* ff, uint32_t version) 
 
             uint32_t block_count;
             if(!flipper_format_read_uint32(ff, ISO15693_3_BLOCK_COUNT_KEY, &block_count, 1)) break;
+            if(block_count > 256U) break;
             data->system_info.block_count = block_count;
 
             if(!flipper_format_read_hex(
                    ff, ISO15693_3_BLOCK_SIZE_KEY, &(data->system_info.block_size), 1))
                 break;
+            if(data->system_info.block_size > 32U) break;
 
             if(data->system_info.block_count > 0 && data->system_info.block_size > 0) {
-                simple_array_init(
-                    data->block_data,
-                    data->system_info.block_size * data->system_info.block_count);
+                const uint32_t expected = block_count * data->system_info.block_size;
+                uint32_t value_count;
+                if(!flipper_format_get_value_count(ff, ISO15693_3_DATA_CONTENT_KEY, &value_count))
+                    break;
+                if(value_count != expected) break;
+                simple_array_init(data->block_data, expected);
                 simple_array_init(data->block_security, data->system_info.block_count);
 
-                if(!flipper_format_read_hex(
-                       ff,
+                // The count check above locates the field using the file's key policy.
+                // Reject malformed tokens instead of silently truncating them to a byte.
+                if(!flipper_format_stream_read_value_line(
+                       flipper_format_get_raw_stream(ff),
                        ISO15693_3_DATA_CONTENT_KEY,
+                       FlipperStreamValueHexExact,
                        simple_array_get_data(data->block_data),
-                       simple_array_get_count(data->block_data)))
+                       expected,
+                       false))
                     break;
 
-                if(flipper_format_key_exist(ff, ISO15693_3_SECURITY_STATUS_KEY)) {
+                const bool has_status =
+                    flipper_format_key_exist(ff, ISO15693_3_SECURITY_STATUS_KEY);
+                if(has_status) {
                     const bool security_loaded = has_lock_bits ?
                                                      iso15693_3_load_security(data, ff) :
                                                      iso15693_3_load_security_legacy(data, ff);
                     if(!security_loaded) break;
                 }
+
+                Iso15693_3ReadState state = Iso15693_3ReadLegacy;
+                if(flipper_format_key_exist(ff, ISO15693_3_READ_COMPLETE_KEY)) {
+                    bool complete;
+                    if(!flipper_format_read_bool(ff, ISO15693_3_READ_COMPLETE_KEY, &complete, 1))
+                        break;
+                    state = complete ? Iso15693_3ReadComplete : Iso15693_3ReadIncomplete;
+                }
+                if(has_status && flipper_format_key_exist(ff, ISO15693_3_SECURITY_COMPLETE_KEY)) {
+                    if(!flipper_format_read_bool(
+                           ff, ISO15693_3_SECURITY_COMPLETE_KEY, &data->security_complete, 1))
+                        break;
+                }
+                data->read_state = state;
             }
         }
 
@@ -278,6 +319,16 @@ bool iso15693_3_save(const Iso15693_3Data* data, FlipperFormat* ff) {
                        ISO15693_3_SECURITY_STATUS_KEY,
                        simple_array_cget_data(data->block_security),
                        simple_array_get_count(data->block_security)))
+                    break;
+
+                // Re-saving a legacy image cannot establish the original read history.
+                if(data->read_state != Iso15693_3ReadLegacy) {
+                    const bool complete = data->read_state == Iso15693_3ReadComplete;
+                    if(!flipper_format_write_bool(ff, ISO15693_3_READ_COMPLETE_KEY, &complete, 1))
+                        break;
+                }
+                if(!flipper_format_write_bool(
+                       ff, ISO15693_3_SECURITY_COMPLETE_KEY, &data->security_complete, 1))
                     break;
             }
         }
